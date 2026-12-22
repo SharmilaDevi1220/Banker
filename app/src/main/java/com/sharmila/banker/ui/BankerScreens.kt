@@ -125,7 +125,7 @@ private fun DashboardScreen(state: BankerUiState, viewModel: BankerViewModel) {
                 Column(Modifier.padding(16.dp)) {
                     Text("Daily Motivation", color = BankerGold, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     Spacer(Modifier.height(6.dp))
-                    Text(""${state.dailyQuote}"", color = Color.White, fontSize = 15.sp, lineHeight = 22.sp)
+                    Text("“${state.dailyQuote}”", color = Color.White, fontSize = 15.sp, lineHeight = 22.sp)
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
