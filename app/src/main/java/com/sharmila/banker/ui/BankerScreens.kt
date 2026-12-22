@@ -234,8 +234,7 @@ private fun StreakLineGraph(points: List<DailyStreakPoint>) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             points.forEachIndexed { idx, pt ->
                 Text(
-                    text = "${pt.dayLabel}
-(${pt.completedQuests})",
+                    text = "${pt.dayLabel}\n(${pt.completedQuests})",
                     fontSize = 11.sp,
                     fontWeight = if (idx == selectedIndex) FontWeight.Bold else FontWeight.Normal,
                     color = if (idx == selectedIndex) BankerNavy else Color.Gray,
