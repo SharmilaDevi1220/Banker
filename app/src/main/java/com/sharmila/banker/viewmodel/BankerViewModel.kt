@@ -87,9 +87,7 @@ class BankerViewModel : ViewModel() {
         val feedback = if (isCorrect) {
             val base = "Awesome work, $name! Correct answer. ${question.explanation}"
             if (answeredCount == subjectQuestions.size) {
-                "$base
-
-All 5 daily ${question.subject.label} MCQs complete! Next recommended main topic: ${question.subject.nextMainTopic}."
+                "$base\n\nAll 5 daily ${question.subject.label} MCQs complete! Next recommended main topic: ${question.subject.nextMainTopic}."
             } else {
                 base
             }
