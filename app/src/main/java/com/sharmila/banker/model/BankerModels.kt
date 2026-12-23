@@ -109,6 +109,7 @@ data class MockTestReport(
     val repeatedMistakes: List<String>,
     val newMistakes: List<String>,
     val nextSteps: List<String>,
+    val openUiLang: String = "",
     val dateIso: String = LocalDate.now().toString()
 )
 
