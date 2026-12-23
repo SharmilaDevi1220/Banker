@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.sp
 import com.sharmila.banker.data.BankerRepository
 import com.sharmila.banker.model.*
 import com.sharmila.banker.notifications.StudyReminderWorker
+import com.sharmila.banker.ui.openui.OpenUiRenderer
 import com.sharmila.banker.ui.theme.BankerDanger
 import com.sharmila.banker.ui.theme.BankerEmerald
 import com.sharmila.banker.ui.theme.BankerGold
@@ -391,16 +392,7 @@ private fun SubjectStudyScreen(state: BankerUiState, viewModel: BankerViewModel)
                             }
                         }
                         if (topic.aiCorrectionPlan.isNotBlank()) {
-                            Surface(
-                                color = BankerGold.copy(alpha = 0.12f),
-                                shape = RoundedCornerShape(8.dp)
-                            ) {
-                                Text(
-                                    topic.aiCorrectionPlan,
-                                    modifier = Modifier.padding(10.dp),
-                                    fontSize = 12.sp
-                                )
-                            }
+                            OpenUiRenderer(openUiLang = topic.aiCorrectionPlan)
                         }
                     }
                 }
@@ -624,13 +616,7 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
                         Text("Get Empathetic AI Support")
                     }
                     state.moodEntries.firstOrNull()?.let { latest ->
-                        Surface(color = BankerEmerald.copy(alpha = 0.12f), shape = RoundedCornerShape(8.dp)) {
-                            Column(Modifier.padding(12.dp)) {
-                                Text("${latest.mood.emoji} AI Coach for ${state.profile.aspirantName}", fontWeight = FontWeight.Bold)
-                                Spacer(Modifier.height(4.dp))
-                                Text(latest.aiResponse, fontSize = 13.sp)
-                            }
-                        }
+                        OpenUiRenderer(openUiLang = latest.aiResponse)
                     }
                 }
             }
@@ -679,17 +665,7 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
                         Text("Analyze Mock Mistakes")
                     }
                     state.mockReports.firstOrNull()?.let { report ->
-                        Surface(color = BankerNavy.copy(alpha = 0.06f), shape = RoundedCornerShape(8.dp)) {
-                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text("${report.portal.label} • ${report.examTitle}", fontWeight = FontWeight.Bold)
-                                Text("Repeated Mistakes:", fontWeight = FontWeight.SemiBold, color = BankerDanger)
-                                report.repeatedMistakes.forEach { Text("• $it", fontSize = 12.sp) }
-                                Text("New Mistakes:", fontWeight = FontWeight.SemiBold, color = BankerGold)
-                                report.newMistakes.forEach { Text("• $it", fontSize = 12.sp) }
-                                Text("Next Steps:", fontWeight = FontWeight.SemiBold, color = BankerEmerald)
-                                report.nextSteps.forEach { Text("• $it", fontSize = 12.sp) }
-                            }
-                        }
+                        OpenUiRenderer(openUiLang = report.openUiLang)
                     }
                 }
             }
