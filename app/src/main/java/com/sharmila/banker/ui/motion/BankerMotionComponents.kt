@@ -4,8 +4,13 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -24,6 +29,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -39,6 +45,11 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -56,6 +67,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -69,17 +81,277 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.sharmila.banker.model.BankerTab
 import com.sharmila.banker.model.DailyStreakPoint
 import com.sharmila.banker.model.StreakPeriod
-import com.sharmila.banker.ui.theme.BankerDanger
-import com.sharmila.banker.ui.theme.BankerEmerald
-import com.sharmila.banker.ui.theme.BankerGold
-import com.sharmila.banker.ui.theme.BankerNavy
+import com.sharmila.banker.ui.theme.LocalBankerColors
 import kotlin.math.roundToInt
 
 /**
+ * Opal-inspired obsidian card with subtle luminous border glow (21ar/open-ui guides/apps/opal-13dc0b64).
+ */
+@Composable
+fun OpalCard(
+    modifier: Modifier = Modifier,
+    glowAccent: Color? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val colors = LocalBankerColors.current
+    val borderColor = if (glowAccent != null) {
+        glowAccent.copy(alpha = if (colors.isDark) 0.45f else 0.35f)
+    } else {
+        colors.border
+    }
+    val containerBrush = if (colors.isDark && glowAccent != null) {
+        Brush.verticalGradient(
+            colors = listOf(
+                glowAccent.copy(alpha = 0.10f),
+                colors.surface
+            )
+        )
+    } else {
+        Brush.verticalGradient(listOf(colors.surface, colors.surface))
+    }
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = colors.surface,
+        border = BorderStroke(1.dp, borderColor),
+        shadowElevation = if (colors.isDark) 0.dp else 2.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(containerBrush)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            content = content
+        )
+    }
+}
+
+/**
+ * Opal "Streak Fire Focus Hourglass" (Shot 1552) + "1 Day to 0 Day" dimmed state (Shot 1553).
+ */
+@Composable
+fun OpalStreakFlameBadge(
+    streakCount: Int,
+    modifier: Modifier = Modifier
+) {
+    val colors = LocalBankerColors.current
+    val active = streakCount > 0
+    val infinite = rememberInfiniteTransition(label = "opal_flame")
+    val pulseScale by infinite.animateFloat(
+        initialValue = 1f,
+        targetValue = if (active) 1.07f else 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1100, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "opal_flame_scale"
+    )
+    val bg = if (active) colors.gold.copy(alpha = if (colors.isDark) 0.22f else 0.16f) else colors.sunk
+    val border = if (active) colors.gold.copy(alpha = 0.75f) else colors.border
+    val textCol = if (active) colors.gold else colors.textSecondary
+
+    Surface(
+        color = bg,
+        shape = RoundedCornerShape(999.dp),
+        border = BorderStroke(1.dp, border),
+        modifier = modifier.graphicsLayer(scaleX = pulseScale, scaleY = pulseScale)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+        ) {
+            Text(text = if (active) "🔥 " else "🕯️ ", fontSize = 12.sp)
+            FinmaRollingDigits(
+                text = "$streakCount",
+                color = textCol,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 13.sp
+            )
+        }
+    }
+}
+
+/**
+ * Opal-inspired Floating Pill Bottom Navigation Dock.
+ */
+@Composable
+fun OpalFloatingNavBar(
+    activeTab: BankerTab,
+    onSelectTab: (BankerTab) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = LocalBankerColors.current
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(Color.Transparent)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = colors.navBg,
+            border = BorderStroke(1.dp, colors.border.copy(alpha = if (colors.isDark) 0.85f else 0.9f)),
+            shadowElevation = if (colors.isDark) 10.dp else 6.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                BankerTab.entries.forEach { tab ->
+                    val selected = tab == activeTab
+                    val pillColor by animateColorAsState(
+                        targetValue = if (selected) colors.accent.copy(alpha = if (colors.isDark) 0.18f else 0.12f) else Color.Transparent,
+                        animationSpec = tween(220),
+                        label = "nav_pill_${tab.name}"
+                    )
+                    val contentColor by animateColorAsState(
+                        targetValue = if (selected) colors.accent else colors.textSecondary,
+                        animationSpec = tween(200),
+                        label = "nav_tint_${tab.name}"
+                    )
+                    val scale by animateFloatAsState(
+                        targetValue = if (selected) 1.04f else 1f,
+                        animationSpec = spring(dampingRatio = 0.62f, stiffness = 420f),
+                        label = "nav_scale_${tab.name}"
+                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .weight(1f)
+                            .graphicsLayer(scaleX = scale, scaleY = scale)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(pillColor)
+                            .clickable { onSelectTab(tab) }
+                            .padding(vertical = 7.dp)
+                    ) {
+                        Icon(
+                            imageVector = when (tab) {
+                                BankerTab.DASHBOARD -> Icons.Default.Home
+                                BankerTab.STUDY -> Icons.Default.MenuBook
+                                BankerTab.TIMER -> Icons.Default.Timer
+                                BankerTab.REVISION -> Icons.Default.Refresh
+                                BankerTab.AI_HUB -> Icons.Default.Psychology
+                            },
+                            contentDescription = tab.label,
+                            tint = contentColor,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = tab.label,
+                            fontSize = 10.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = contentColor,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Opal Glowing Focus Timer Ring wrapping FinmaRollingDigits countdown.
+ */
+@Composable
+fun OpalFocusTimerRing(
+    timeText: String,
+    progressFraction: Float,
+    isRunning: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val colors = LocalBankerColors.current
+    val animatedProgress by animateFloatAsState(
+        targetValue = progressFraction.coerceIn(0f, 1f),
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = 220f),
+        label = "opal_timer_ring"
+    )
+    val infinite = rememberInfiniteTransition(label = "opal_ring_glow")
+    val glowAlpha by infinite.animateFloat(
+        initialValue = 0.14f,
+        targetValue = if (isRunning) 0.34f else 0.14f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1400, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "opal_ring_glow_alpha"
+    )
+    val ringColor = if (isRunning) colors.emerald else colors.accent
+
+    Box(
+        modifier = modifier.size(220.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.size(220.dp)) {
+            val strokeW = 14.dp.toPx()
+            val inset = strokeW / 2f + 8.dp.toPx()
+            val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
+
+            // Ambient radial glow behind ring
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(ringColor.copy(alpha = glowAlpha), Color.Transparent),
+                    center = center,
+                    radius = size.minDimension / 2f
+                ),
+                radius = size.minDimension / 2f,
+                center = center
+            )
+
+            // Background track
+            drawArc(
+                color = colors.border.copy(alpha = 0.65f),
+                startAngle = -90f,
+                sweepAngle = 360f,
+                useCenter = false,
+                topLeft = Offset(inset, inset),
+                size = arcSize,
+                style = Stroke(width = strokeW, cap = StrokeCap.Round)
+            )
+
+            // Active progress arc
+            drawArc(
+                color = ringColor,
+                startAngle = -90f,
+                sweepAngle = 360f * animatedProgress,
+                useCenter = false,
+                topLeft = Offset(inset, inset),
+                size = arcSize,
+                style = Stroke(width = strokeW, cap = StrokeCap.Round)
+            )
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = if (isRunning) "DEEP FOCUS" else "READY",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 1.6.sp,
+                color = ringColor
+            )
+            Spacer(Modifier.height(4.dp))
+            FinmaRollingDigits(
+                text = timeText,
+                fontSize = 42.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = colors.textPrimary
+            )
+        }
+    }
+}
+
+/**
  * Inspired by Finma "Staggered Digit Roll Totals" (21ar/open-ui).
- * Smoothly rolls each digit/character vertically on value change.
  */
 @Composable
 fun FinmaRollingDigits(
@@ -87,7 +359,7 @@ fun FinmaRollingDigits(
     modifier: Modifier = Modifier,
     fontSize: TextUnit = 16.sp,
     fontWeight: FontWeight = FontWeight.Bold,
-    color: Color = BankerNavy
+    color: Color = LocalBankerColors.current.textPrimary
 ) {
     Row(
         modifier = modifier,
@@ -129,7 +401,6 @@ fun FinmaRollingDigits(
 
 /**
  * Inspired by Fold "Calendar Filter Year Month Tab Swipe" (21ar/open-ui).
- * Recessed segmented pill tabs for instant 1-tap period switching.
  */
 @Composable
 fun FoldCalendarTabStrip(
@@ -137,11 +408,12 @@ fun FoldCalendarTabStrip(
     onSelectPeriod: (StreakPeriod) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = LocalBankerColors.current
     Row(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(BankerNavy.copy(alpha = 0.08f))
+            .background(colors.sunk)
             .horizontalScroll(rememberScrollState())
             .padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -149,12 +421,16 @@ fun FoldCalendarTabStrip(
         StreakPeriod.entries.forEach { period ->
             val selected = period == selectedPeriod
             val bgColor by animateColorAsState(
-                targetValue = if (selected) BankerNavy else Color.Transparent,
+                targetValue = if (selected) colors.accent else Color.Transparent,
                 animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
                 label = "fold_tab_bg_${period.name}"
             )
             val txtColor by animateColorAsState(
-                targetValue = if (selected) Color.White else BankerNavy.copy(alpha = 0.75f),
+                targetValue = if (selected) {
+                    if (colors.isDark) Color(0xFF030611) else Color.White
+                } else {
+                    colors.textSecondary
+                },
                 animationSpec = tween(160),
                 label = "fold_tab_txt_${period.name}"
             )
@@ -183,9 +459,7 @@ fun FoldCalendarTabStrip(
 }
 
 /**
- * Inspired by Fold "Cash Flow Graph Interaction" (Shot 0888) + Duolingo Streak Checkpoints (21ar/open-ui).
- * Scrub horizontally or tap any column to snap the vertical indicator, scale the active point,
- * and crossfade live metric badges. Includes < / > stepper buttons for non-drag accessibility.
+ * Fold "Cash Flow Graph Interaction" (Shot 0888) + Duolingo Streak Checkpoints (21ar/open-ui).
  */
 @Composable
 fun FoldScrubbableStreakGraph(
@@ -193,6 +467,7 @@ fun FoldScrubbableStreakGraph(
     streakCount: Int,
     modifier: Modifier = Modifier
 ) {
+    val colors = LocalBankerColors.current
     var selectedIndex by remember(points) {
         mutableIntStateOf(points.lastIndex.coerceAtLeast(0))
     }
@@ -210,7 +485,6 @@ fun FoldScrubbableStreakGraph(
     )
 
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        // Fold-style live header with stepper controls & rolling digits
         if (selectedPt != null) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -222,7 +496,7 @@ fun FoldScrubbableStreakGraph(
                     enabled = safeIndex > 0,
                     modifier = Modifier.size(32.dp)
                 ) {
-                    Icon(Icons.Default.ChevronLeft, contentDescription = "Previous day", tint = BankerNavy)
+                    Icon(Icons.Default.ChevronLeft, contentDescription = "Previous day", tint = colors.textPrimary)
                 }
 
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
@@ -230,7 +504,7 @@ fun FoldScrubbableStreakGraph(
                         text = selectedPt.fullDateLabel,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color.Gray
+                        color = colors.textSecondary
                     )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -240,13 +514,13 @@ fun FoldScrubbableStreakGraph(
                             text = "${selectedPt.completedQuests}",
                             fontSize = 24.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            color = if (selectedPt.completedQuests > 0) BankerEmerald else BankerNavy
+                            color = if (selectedPt.completedQuests > 0) colors.emerald else colors.textPrimary
                         )
                         Text(
                             text = if (selectedPt.completedQuests == 1) "quest done" else "quests done",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
-                            color = BankerNavy
+                            color = colors.textSecondary
                         )
                     }
                 }
@@ -256,11 +530,10 @@ fun FoldScrubbableStreakGraph(
                     enabled = safeIndex < points.lastIndex,
                     modifier = Modifier.size(32.dp)
                 ) {
-                    Icon(Icons.Default.ChevronRight, contentDescription = "Next day", tint = BankerNavy)
+                    Icon(Icons.Default.ChevronRight, contentDescription = "Next day", tint = colors.textPrimary)
                 }
             }
 
-            // Fold-style colored metric badges
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -268,29 +541,28 @@ fun FoldScrubbableStreakGraph(
                 FoldMetricBadge(
                     label = "Period Quests",
                     value = "$totalQuests",
-                    accent = BankerNavy,
+                    accent = colors.accent,
                     modifier = Modifier.weight(1f)
                 )
                 FoldMetricBadge(
                     label = "Active Days",
                     value = "$activeDays/${points.size}",
-                    accent = BankerEmerald,
+                    accent = colors.emerald,
                     modifier = Modifier.weight(1f)
                 )
                 FoldMetricBadge(
                     label = "Day Status",
                     value = if (selectedPt.completedQuests > 0) "Studied" else "Rest",
-                    accent = if (selectedPt.completedQuests > 0) BankerGold else Color.Gray,
+                    accent = if (selectedPt.completedQuests > 0) colors.gold else colors.textSecondary,
                     modifier = Modifier.weight(1f)
                 )
             }
         }
 
-        // Interactive scrubbable & tappable Fold chart canvas
         Surface(
-            color = BankerNavy.copy(alpha = 0.03f),
-            shape = RoundedCornerShape(14.dp),
-            border = BorderStroke(1.dp, BankerNavy.copy(alpha = 0.08f))
+            color = colors.sunk,
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, colors.border.copy(alpha = 0.7f))
         ) {
             Column(Modifier.padding(horizontal = 10.dp, vertical = 12.dp)) {
                 Canvas(
@@ -332,15 +604,13 @@ fun FoldScrubbableStreakGraph(
                         Offset(x, y)
                     }
 
-                    // Subtle horizontal grid baseline
                     drawLine(
-                        color = BankerNavy.copy(alpha = 0.08f),
+                        color = colors.border.copy(alpha = 0.6f),
                         start = Offset(padX, padTop + usableH),
                         end = Offset(padX + usableW, padTop + usableH),
                         strokeWidth = 2f
                     )
 
-                    // Gradient area fill under the curve
                     val fillPath = Path().apply {
                         moveTo(coords.first().x, padTop + usableH)
                         coords.forEach { pt -> lineTo(pt.x, pt.y) }
@@ -351,15 +621,14 @@ fun FoldScrubbableStreakGraph(
                         path = fillPath,
                         brush = Brush.verticalGradient(
                             colors = listOf(
-                                BankerEmerald.copy(alpha = 0.28f),
-                                BankerEmerald.copy(alpha = 0.02f)
+                                colors.emerald.copy(alpha = 0.32f),
+                                colors.emerald.copy(alpha = 0.02f)
                             ),
                             startY = padTop,
                             endY = padTop + usableH
                         )
                     )
 
-                    // Main crisp line
                     val linePath = Path().apply {
                         coords.forEachIndexed { idx, pt ->
                             if (idx == 0) moveTo(pt.x, pt.y) else lineTo(pt.x, pt.y)
@@ -367,42 +636,28 @@ fun FoldScrubbableStreakGraph(
                     }
                     drawPath(
                         path = linePath,
-                        color = BankerEmerald,
+                        color = colors.emerald,
                         style = Stroke(width = 6f, cap = StrokeCap.Round)
                     )
 
-                    // Snapping vertical indicator line (Fold style)
                     val indicatorX = padX + animatedNormX * usableW
                     drawLine(
-                        color = BankerGold.copy(alpha = 0.75f),
+                        color = colors.gold.copy(alpha = 0.8f),
                         start = Offset(indicatorX, padTop - 6f),
                         end = Offset(indicatorX, padTop + usableH),
                         strokeWidth = 3f,
                         pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
                     )
 
-                    // Data nodes with active scale & glow
                     coords.forEachIndexed { idx, pt ->
                         val isSelected = idx == safeIndex
                         if (isSelected) {
-                            drawCircle(
-                                color = BankerGold.copy(alpha = 0.25f),
-                                radius = 22f,
-                                center = pt
-                            )
-                            drawCircle(
-                                color = Color.White,
-                                radius = 12f,
-                                center = pt
-                            )
-                            drawCircle(
-                                color = BankerGold,
-                                radius = 8f,
-                                center = pt
-                            )
+                            drawCircle(color = colors.gold.copy(alpha = 0.28f), radius = 22f, center = pt)
+                            drawCircle(color = colors.surface, radius = 12f, center = pt)
+                            drawCircle(color = colors.gold, radius = 8f, center = pt)
                         } else {
                             drawCircle(
-                                color = if (points[idx].completedQuests > 0) BankerEmerald else BankerNavy.copy(alpha = 0.35f),
+                                color = if (points[idx].completedQuests > 0) colors.emerald else colors.textSecondary.copy(alpha = 0.45f),
                                 radius = 6f,
                                 center = pt
                             )
@@ -419,26 +674,25 @@ fun FoldScrubbableStreakGraph(
                             fontSize = 10.sp,
                             textAlign = TextAlign.Center,
                             fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Normal,
-                            color = if (isSelected) BankerNavy else Color.Gray,
+                            color = if (isSelected) colors.gold else colors.textSecondary,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
-                                .background(if (isSelected) BankerGold.copy(alpha = 0.2f) else Color.Transparent)
+                                .background(if (isSelected) colors.gold.copy(alpha = 0.18f) else Color.Transparent)
                                 .clickable { selectedIndex = idx }
                                 .padding(horizontal = 4.dp, vertical = 2.dp)
                         )
                     }
                 }
                 Text(
-                    text = "Tip: Drag or tap across the graph to inspect each day",
+                    text = "Drag or tap across the graph to inspect each day",
                     fontSize = 10.sp,
-                    color = Color.Gray,
+                    color = colors.textSecondary,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
                 )
             }
         }
 
-        // Duolingo-inspired Streak Checkpoint Milestone Bar (10-Day / 14-Day Goal)
         val nextGoal = when {
             streakCount < 7 -> 7
             streakCount < 10 -> 10
@@ -451,9 +705,9 @@ fun FoldScrubbableStreakGraph(
             label = "duolingo_milestone"
         )
         Surface(
-            color = BankerGold.copy(alpha = 0.10f),
+            color = colors.gold.copy(alpha = if (colors.isDark) 0.12f else 0.10f),
             shape = RoundedCornerShape(12.dp),
-            border = BorderStroke(1.dp, BankerGold.copy(alpha = 0.35f))
+            border = BorderStroke(1.dp, colors.gold.copy(alpha = 0.35f))
         ) {
             Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
@@ -465,13 +719,13 @@ fun FoldScrubbableStreakGraph(
                         text = "🔥 Streak Checkpoint: $streakCount / $nextGoal days",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
-                        color = BankerNavy
+                        color = colors.textPrimary
                     )
                     Text(
                         text = "${(milestoneFraction * 100).toInt()}%",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        color = BankerGold
+                        color = colors.gold
                     )
                 }
                 Box(
@@ -479,14 +733,14 @@ fun FoldScrubbableStreakGraph(
                         .fillMaxWidth()
                         .height(8.dp)
                         .clip(RoundedCornerShape(999.dp))
-                        .background(BankerGold.copy(alpha = 0.22f))
+                        .background(colors.gold.copy(alpha = 0.22f))
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(milestoneFraction)
                             .fillMaxHeight()
                             .clip(RoundedCornerShape(999.dp))
-                            .background(BankerGold)
+                            .background(colors.gold)
                     )
                 }
             }
@@ -501,26 +755,23 @@ private fun FoldMetricBadge(
     accent: Color,
     modifier: Modifier = Modifier
 ) {
+    val colors = LocalBankerColors.current
     Surface(
-        color = accent.copy(alpha = 0.09f),
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.22f)),
+        color = accent.copy(alpha = if (colors.isDark) 0.12f else 0.09f),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.28f)),
         modifier = modifier
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text(label, fontSize = 10.sp, color = Color.Gray)
+            Text(label, fontSize = 10.sp, color = colors.textSecondary)
             Text(value, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = accent)
         }
     }
 }
 
-/**
- * Inspired by Brilliant (Shot 0224: springy scale & border highlight)
- * + Duolingo (Shot 0838: smooth animated top progress bar & green success pulse).
- */
 @Composable
 fun DuolingoMcqProgressBar(
     answeredCount: Int,
@@ -528,6 +779,7 @@ fun DuolingoMcqProgressBar(
     justAnsweredCorrect: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val colors = LocalBankerColors.current
     val targetProgress = (answeredCount.toFloat() / totalCount.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
     val animatedProgress by animateFloatAsState(
         targetValue = targetProgress,
@@ -535,27 +787,25 @@ fun DuolingoMcqProgressBar(
         label = "duolingo_mcq_progress"
     )
     val barColor by animateColorAsState(
-        targetValue = if (justAnsweredCorrect) BankerEmerald else BankerNavy,
+        targetValue = if (justAnsweredCorrect) colors.emerald else colors.accent,
         animationSpec = tween(250),
         label = "duolingo_mcq_bar_color"
     )
 
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(10.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .background(colors.sunk)
+    ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(10.dp)
+                .fillMaxWidth(animatedProgress)
+                .fillMaxHeight()
                 .clip(RoundedCornerShape(999.dp))
-                .background(BankerNavy.copy(alpha = 0.10f))
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(animatedProgress)
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(barColor)
-            )
-        }
+                .background(barColor)
+        )
     }
 }
 
@@ -567,6 +817,7 @@ fun BrilliantSpringMcqOption(
     correctIndex: Int,
     onSelect: () -> Unit
 ) {
+    val colors = LocalBankerColors.current
     val isLocked = chosenIndex != null
     val isChosen = chosenIndex == optionIndex
     val isCorrectOption = optionIndex == correctIndex
@@ -585,18 +836,18 @@ fun BrilliantSpringMcqOption(
     )
     val containerColor by animateColorAsState(
         targetValue = when {
-            showCorrect -> BankerEmerald.copy(alpha = 0.16f)
-            showWrong -> BankerDanger.copy(alpha = 0.14f)
-            else -> Color.White
+            showCorrect -> colors.emerald.copy(alpha = if (colors.isDark) 0.22f else 0.16f)
+            showWrong -> colors.danger.copy(alpha = if (colors.isDark) 0.20f else 0.14f)
+            else -> colors.surfaceElevated
         },
         animationSpec = tween(180),
         label = "brilliant_opt_bg_$optionIndex"
     )
     val borderColor by animateColorAsState(
         targetValue = when {
-            showCorrect -> BankerEmerald
-            showWrong -> BankerDanger
-            else -> BankerNavy.copy(alpha = 0.18f)
+            showCorrect -> colors.emerald
+            showWrong -> colors.danger
+            else -> colors.border
         },
         animationSpec = tween(180),
         label = "brilliant_opt_border_$optionIndex"
@@ -626,9 +877,9 @@ fun BrilliantSpringMcqOption(
                     .clip(CircleShape)
                     .background(
                         when {
-                            showCorrect -> BankerEmerald
-                            showWrong -> BankerDanger
-                            else -> BankerNavy.copy(alpha = 0.09f)
+                            showCorrect -> colors.emerald
+                            showWrong -> colors.danger
+                            else -> colors.sunk
                         }
                     ),
                 contentAlignment = Alignment.Center
@@ -636,14 +887,14 @@ fun BrilliantSpringMcqOption(
                 when {
                     showCorrect -> Icon(Icons.Default.Check, contentDescription = "Correct", tint = Color.White, modifier = Modifier.size(16.dp))
                     showWrong -> Icon(Icons.Default.Close, contentDescription = "Wrong", tint = Color.White, modifier = Modifier.size(16.dp))
-                    else -> Text(letter, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = BankerNavy)
+                    else -> Text(letter, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
                 }
             }
             Text(
                 text = optionText,
                 fontSize = 14.sp,
                 fontWeight = if (showCorrect || showWrong) FontWeight.SemiBold else FontWeight.Normal,
-                color = BankerNavy,
+                color = colors.textPrimary,
                 modifier = Modifier.weight(1f)
             )
         }
@@ -655,6 +906,7 @@ fun DuolingoSuccessPulseBanner(
     visible: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val colors = LocalBankerColors.current
     val pulse = remember { Animatable(0f) }
     LaunchedEffect(visible) {
         if (visible) {
@@ -672,27 +924,26 @@ fun DuolingoSuccessPulseBanner(
             modifier = Modifier.fillMaxWidth(),
             contentAlignment = Alignment.Center
         ) {
-            // Radiating green success pulse ring
             Canvas(modifier = Modifier.matchParentSize()) {
                 val radius = (size.minDimension * 0.45f) + (size.maxDimension * 0.45f * pulse.value)
-                val alpha = (1f - pulse.value).coerceIn(0f, 1f) * 0.4f
+                val alpha = (1f - pulse.value).coerceIn(0f, 1f) * 0.42f
                 if (alpha > 0.01f) {
                     drawCircle(
-                        color = BankerEmerald.copy(alpha = alpha),
+                        color = colors.emerald.copy(alpha = alpha),
                         radius = radius,
                         center = center
                     )
                 }
             }
             Surface(
-                color = BankerEmerald.copy(alpha = 0.15f),
+                color = colors.emerald.copy(alpha = if (colors.isDark) 0.20f else 0.15f),
                 shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.5.dp, BankerEmerald)
+                border = BorderStroke(1.5.dp, colors.emerald)
             ) {
                 Text(
                     text = "🎉🎊🥳 Spot On! Cracker Performance! 🏆✨",
                     fontWeight = FontWeight.ExtraBold,
-                    color = BankerEmerald,
+                    color = colors.emerald,
                     fontSize = 14.sp,
                     modifier = Modifier.fillMaxWidth().padding(11.dp),
                     textAlign = TextAlign.Center
