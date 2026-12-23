@@ -107,12 +107,14 @@ fun BankerApp(
         topBar = {
             Surface(
                 color = colors.bg,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -123,56 +125,41 @@ fun BankerApp(
                         ) {
                             Text(
                                 text = "Banker",
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 21.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 20.sp,
                                 color = colors.textPrimary
                             )
-                            Surface(
-                                color = colors.accent.copy(alpha = if (isDark) 0.16f else 0.10f),
-                                shape = RoundedCornerShape(999.dp),
-                                border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.35f))
-                            ) {
-                                Text(
-                                    text = AppMetadata.VERSION,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = colors.accent,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                )
-                            }
+                            Text(
+                                text = AppMetadata.VERSION,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = colors.textSecondary
+                            )
                             OpalStreakFlameBadge(streakCount = streakCount)
                         }
-                        Spacer(Modifier.height(2.dp))
                         Text(
-                            text = "${state.profile.aspirantName} • ${state.profile.targetExam}",
-                            fontSize = 12.sp,
-                            color = colors.textSecondary
+                            text = "${state.profile.aspirantName} · ${state.profile.targetExam}",
+                            fontSize = 11.5.sp,
+                            color = colors.textSecondary,
+                            maxLines = 1
                         )
                     }
 
-                    // 1-Tap Light/Dark Mode Toggle (One Year inspired)
+                    // Compact 1-tap Light/Dark toggle
                     Surface(
                         color = colors.surfaceElevated,
-                        shape = RoundedCornerShape(999.dp),
+                        shape = RoundedCornerShape(12.dp),
                         border = BorderStroke(1.dp, colors.border),
-                        modifier = Modifier.clickable { viewModel.toggleDarkMode() }
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clickable { viewModel.toggleDarkMode() }
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
+                        Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = if (isDark) Icons.Default.LightMode else Icons.Default.DarkMode,
-                                contentDescription = "Toggle theme",
+                                contentDescription = if (isDark) "Switch to light mode" else "Switch to dark mode",
                                 tint = if (isDark) colors.gold else colors.accent,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = if (isDark) "Light" else "Dark",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = colors.textPrimary
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
@@ -217,117 +204,120 @@ private fun DashboardScreen(state: BankerUiState, viewModel: BankerViewModel) {
         modifier = Modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Module 4 + Upgrade #3: Daily Motivational Quote & Alarm Time Picker
+        // Module 4 + Upgrade #3: Daily Motivation & Alarm Time Picker (Unslopped layout)
         item {
-            OpalCard(glowAccent = LocalBankerColors.current.gold) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Daily Motivation", color = BankerGold, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                    Text("“${state.dailyQuote}”", color = LocalBankerColors.current.textPrimary, fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium)
-
-                    HorizontalDivider(color = LocalBankerColors.current.border)
+            val c = LocalBankerColors.current
+            OpalCard {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        "Daily Motivation Alarm Time: ${String.format("%02d:%02d", alarmHour, alarmMin)}",
-                        color = LocalBankerColors.current.textSecondary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
+                        "Daily Focus",
+                        color = c.gold,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp
                     )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    Text(
+                        "Alarm ${String.format("%02d:%02d", alarmHour, alarmMin)}",
+                        color = c.textSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+                Text(
+                    "“${state.dailyQuote}”",
+                    color = c.textPrimary,
+                    fontSize = 14.5.sp,
+                    lineHeight = 21.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                HorizontalDivider(color = c.border)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { alarmHour = (alarmHour + 23) % 24 },
+                        modifier = Modifier.weight(1f).height(34.dp),
+                        contentPadding = PaddingValues(0.dp)
+                    ) { Text("-1h", color = c.textPrimary, fontSize = 11.sp) }
+                    OutlinedButton(
+                        onClick = { alarmHour = (alarmHour + 1) % 24 },
+                        modifier = Modifier.weight(1f).height(34.dp),
+                        contentPadding = PaddingValues(0.dp)
+                    ) { Text("+1h", color = c.textPrimary, fontSize = 11.sp) }
+                    OutlinedButton(
+                        onClick = { alarmMin = (alarmMin + 55) % 60 },
+                        modifier = Modifier.weight(1f).height(34.dp),
+                        contentPadding = PaddingValues(0.dp)
+                    ) { Text("-5m", color = c.textPrimary, fontSize = 11.sp) }
+                    OutlinedButton(
+                        onClick = { alarmMin = (alarmMin + 5) % 60 },
+                        modifier = Modifier.weight(1f).height(34.dp),
+                        contentPadding = PaddingValues(0.dp)
+                    ) { Text("+5m", color = c.textPrimary, fontSize = 11.sp) }
+                    Button(
+                        onClick = {
+                            viewModel.updateMotivationTime(alarmHour, alarmMin)
+                            Toast.makeText(
+                                context,
+                                "Alarm set for ${String.format("%02d:%02d", alarmHour, alarmMin)}",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        },
+                        modifier = Modifier.weight(1.35f).height(34.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = c.emerald)
+                    ) { Text("Save", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold) }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            StudyReminderWorker.sendInstantNudge(context, StudyReminderWorker.TYPE_TWO_MINUTE)
+                        },
+                        modifier = Modifier.weight(1f).height(36.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                     ) {
-                        OutlinedButton(onClick = { alarmHour = (alarmHour + 23) % 24 }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
-                            Text("-1h", color = LocalBankerColors.current.textPrimary, fontSize = 11.sp)
-                        }
-                        OutlinedButton(onClick = { alarmHour = (alarmHour + 1) % 24 }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
-                            Text("+1h", color = LocalBankerColors.current.textPrimary, fontSize = 11.sp)
-                        }
-                        OutlinedButton(onClick = { alarmMin = (alarmMin + 55) % 60 }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
-                            Text("-5m", color = LocalBankerColors.current.textPrimary, fontSize = 11.sp)
-                        }
-                        OutlinedButton(onClick = { alarmMin = (alarmMin + 5) % 60 }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
-                            Text("+5m", color = LocalBankerColors.current.textPrimary, fontSize = 11.sp)
-                        }
+                        Text("2-Min Nudge", color = c.textPrimary, fontSize = 12.sp, maxLines = 1)
                     }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = {
-                                viewModel.updateMotivationTime(alarmHour, alarmMin)
-                                Toast.makeText(
-                                    context,
-                                    "Daily motivation alarm set for ${String.format("%02d:%02d", alarmHour, alarmMin)}!",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = BankerEmerald)
-                        ) {
-                            Text("Save Alarm", fontSize = 12.sp)
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                StudyReminderWorker.sendInstantNudge(context, StudyReminderWorker.TYPE_TWO_MINUTE)
-                            }
-                        ) {
-                            Text("2-Min Nudge", color = LocalBankerColors.current.textPrimary, fontSize = 12.sp)
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                StudyReminderWorker.sendInstantNudge(context, StudyReminderWorker.TYPE_DAILY_QUOTE)
-                            }
-                        ) {
-                            Text("Test Quote", color = LocalBankerColors.current.textPrimary, fontSize = 12.sp)
-                        }
+                    OutlinedButton(
+                        onClick = {
+                            StudyReminderWorker.sendInstantNudge(context, StudyReminderWorker.TYPE_DAILY_QUOTE)
+                        },
+                        modifier = Modifier.weight(1f).height(36.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    ) {
+                        Text("Test Quote", color = c.textPrimary, fontSize = 12.sp, maxLines = 1)
                     }
                 }
             }
         }
 
-        // Module 1 + Upgrade #1 + v0.6 Fold & Duolingo Scrubbable Streak Graph
+        // Module 1 + Upgrade #1 + Unslopped Fold & Duolingo Scrubbable Streak Graph
         item {
             OpalCard {
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Study Streak & Quest Graph", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                            Text(state.streakPeriodTitle(), fontSize = 12.sp, color = LocalBankerColors.current.textSecondary)
-                        }
-                        Box {
-                            OutlinedButton(
-                                onClick = { periodDropdownOpen = true },
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                            ) {
-                                Text(state.selectedStreakPeriod.label, fontSize = 12.sp)
-                                Icon(Icons.Default.ArrowDropDown, contentDescription = "Period")
-                            }
-                            DropdownMenu(
-                                expanded = periodDropdownOpen,
-                                onDismissRequest = { periodDropdownOpen = false }
-                            ) {
-                                StreakPeriod.entries.forEach { period ->
-                                    DropdownMenuItem(
-                                        text = { Text(period.label) },
-                                        onClick = {
-                                            viewModel.selectStreakPeriod(period)
-                                            periodDropdownOpen = false
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    FoldCalendarTabStrip(
-                        selectedPeriod = state.selectedStreakPeriod,
-                        onSelectPeriod = { viewModel.selectStreakPeriod(it) }
-                    )
-                    FoldScrubbableStreakGraph(
-                        points = periodPoints,
-                        streakCount = streakCount
-                    )
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Study Activity", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = LocalBankerColors.current.textPrimary)
+                    Text(state.streakPeriodTitle(), fontSize = 11.5.sp, color = LocalBankerColors.current.textSecondary)
                 }
+                FoldCalendarTabStrip(
+                    selectedPeriod = state.selectedStreakPeriod,
+                    onSelectPeriod = { viewModel.selectStreakPeriod(it) }
+                )
+                FoldScrubbableStreakGraph(
+                    points = periodPoints,
+                    streakCount = streakCount
+                )
             }
         }
 
@@ -469,8 +459,8 @@ private fun SubjectStudyScreen(state: BankerUiState, viewModel: BankerViewModel)
         ) {
             // Upgrade #6: Today's Subject Performance & Duration Summary
             item {
-                OpalCard(glowAccent = LocalBankerColors.current.accent) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                OpalCard {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             "Today's ${subject.label} Summary (${subjectAttempts.size}/${mcqs.size} done • Saved for ${state.todayIso()})",
                             fontWeight = FontWeight.Bold,
