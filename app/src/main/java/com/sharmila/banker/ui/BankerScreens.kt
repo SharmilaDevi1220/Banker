@@ -44,6 +44,7 @@ import com.sharmila.banker.ui.motion.*
 import com.sharmila.banker.ui.openui.OpenUiRenderer
 import com.sharmila.banker.ui.theme.BankerDanger
 import com.sharmila.banker.ui.theme.BankerEmerald
+import com.sharmila.banker.ui.theme.LocalBankerColors
 import com.sharmila.banker.ui.theme.BankerGold
 import com.sharmila.banker.ui.theme.BankerNavy
 import com.sharmila.banker.viewmodel.BankerUiState
@@ -98,76 +99,97 @@ fun BankerApp(
     val state by viewModel.uiState.collectAsState()
     var activeTab by remember { mutableStateOf(BankerTab.DASHBOARD) }
     val streakCount = state.currentStreakCount()
+    val colors = LocalBankerColors.current
+    val isDark = state.profile.isDarkMode
 
     Scaffold(
+        containerColor = colors.bg,
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
+            Surface(
+                color = colors.bg,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text("Banker ${AppMetadata.VERSION}", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                            Text(
+                                text = "Banker",
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 21.sp,
+                                color = colors.textPrimary
+                            )
                             Surface(
-                                color = BankerGold.copy(alpha = 0.25f),
+                                color = colors.accent.copy(alpha = if (isDark) 0.16f else 0.10f),
                                 shape = RoundedCornerShape(999.dp),
-                                border = BorderStroke(1.dp, BankerGold)
+                                border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.35f))
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                ) {
-                                    Text("🔥 ", fontSize = 12.sp)
-                                    FinmaRollingDigits(
-                                        text = "$streakCount",
-                                        color = Color.White,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 12.sp
-                                    )
-                                }
+                                Text(
+                                    text = AppMetadata.VERSION,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.accent,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
                             }
+                            OpalStreakFlameBadge(streakCount = streakCount)
                         }
+                        Spacer(Modifier.height(2.dp))
                         Text(
-                            "Hi, ${state.profile.aspirantName} • ${state.profile.targetExam}",
+                            text = "${state.profile.aspirantName} • ${state.profile.targetExam}",
                             fontSize = 12.sp,
-                            color = Color.White.copy(alpha = 0.85f)
+                            color = colors.textSecondary
                         )
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = BankerNavy,
-                    titleContentColor = Color.White
-                )
-            )
-        },
-        bottomBar = {
-            NavigationBar {
-                BankerTab.entries.forEach { tab ->
-                    NavigationBarItem(
-                        selected = activeTab == tab,
-                        onClick = { activeTab = tab },
-                        icon = {
+
+                    // 1-Tap Light/Dark Mode Toggle (One Year inspired)
+                    Surface(
+                        color = colors.surfaceElevated,
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, colors.border),
+                        modifier = Modifier.clickable { viewModel.toggleDarkMode() }
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
                             Icon(
-                                imageVector = when (tab) {
-                                    BankerTab.DASHBOARD -> Icons.Default.Home
-                                    BankerTab.STUDY -> Icons.Default.MenuBook
-                                    BankerTab.TIMER -> Icons.Default.Timer
-                                    BankerTab.REVISION -> Icons.Default.Refresh
-                                    BankerTab.AI_HUB -> Icons.Default.Psychology
-                                },
-                                contentDescription = tab.label
+                                imageVector = if (isDark) Icons.Default.LightMode else Icons.Default.DarkMode,
+                                contentDescription = "Toggle theme",
+                                tint = if (isDark) colors.gold else colors.accent,
+                                modifier = Modifier.size(16.dp)
                             )
-                        },
-                        label = { Text(tab.label, fontSize = 11.sp) }
-                    )
+                            Text(
+                                text = if (isDark) "Light" else "Dark",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.textPrimary
+                            )
+                        }
+                    }
                 }
             }
+        },
+        bottomBar = {
+            OpalFloatingNavBar(
+                activeTab = activeTab,
+                onSelectTab = { activeTab = it }
+            )
         }
     ) { padding ->
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .background(colors.bg)
                 .padding(padding)
         ) {
             when (activeTab) {
@@ -197,15 +219,15 @@ private fun DashboardScreen(state: BankerUiState, viewModel: BankerViewModel) {
     ) {
         // Module 4 + Upgrade #3: Daily Motivational Quote & Alarm Time Picker
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = BankerNavy)) {
+            OpalCard(glowAccent = LocalBankerColors.current.gold) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Daily Motivation", color = BankerGold, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                    Text("“${state.dailyQuote}”", color = Color.White, fontSize = 15.sp, lineHeight = 22.sp)
+                    Text("“${state.dailyQuote}”", color = LocalBankerColors.current.textPrimary, fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium)
 
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.15f))
+                    HorizontalDivider(color = LocalBankerColors.current.border)
                     Text(
                         "Daily Motivation Alarm Time: ${String.format("%02d:%02d", alarmHour, alarmMin)}",
-                        color = Color.White.copy(alpha = 0.9f),
+                        color = LocalBankerColors.current.textSecondary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -214,16 +236,16 @@ private fun DashboardScreen(state: BankerUiState, viewModel: BankerViewModel) {
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         OutlinedButton(onClick = { alarmHour = (alarmHour + 23) % 24 }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
-                            Text("-1h", color = Color.White, fontSize = 11.sp)
+                            Text("-1h", color = LocalBankerColors.current.textPrimary, fontSize = 11.sp)
                         }
                         OutlinedButton(onClick = { alarmHour = (alarmHour + 1) % 24 }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
-                            Text("+1h", color = Color.White, fontSize = 11.sp)
+                            Text("+1h", color = LocalBankerColors.current.textPrimary, fontSize = 11.sp)
                         }
                         OutlinedButton(onClick = { alarmMin = (alarmMin + 55) % 60 }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
-                            Text("-5m", color = Color.White, fontSize = 11.sp)
+                            Text("-5m", color = LocalBankerColors.current.textPrimary, fontSize = 11.sp)
                         }
                         OutlinedButton(onClick = { alarmMin = (alarmMin + 5) % 60 }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
-                            Text("+5m", color = Color.White, fontSize = 11.sp)
+                            Text("+5m", color = LocalBankerColors.current.textPrimary, fontSize = 11.sp)
                         }
                     }
 
@@ -246,14 +268,14 @@ private fun DashboardScreen(state: BankerUiState, viewModel: BankerViewModel) {
                                 StudyReminderWorker.sendInstantNudge(context, StudyReminderWorker.TYPE_TWO_MINUTE)
                             }
                         ) {
-                            Text("2-Min Nudge", color = Color.White, fontSize = 12.sp)
+                            Text("2-Min Nudge", color = LocalBankerColors.current.textPrimary, fontSize = 12.sp)
                         }
                         OutlinedButton(
                             onClick = {
                                 StudyReminderWorker.sendInstantNudge(context, StudyReminderWorker.TYPE_DAILY_QUOTE)
                             }
                         ) {
-                            Text("Test Quote", color = Color.White, fontSize = 12.sp)
+                            Text("Test Quote", color = LocalBankerColors.current.textPrimary, fontSize = 12.sp)
                         }
                     }
                 }
@@ -262,8 +284,8 @@ private fun DashboardScreen(state: BankerUiState, viewModel: BankerViewModel) {
 
         // Module 1 + Upgrade #1 + v0.6 Fold & Duolingo Scrubbable Streak Graph
         item {
-            Card {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            OpalCard {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -271,7 +293,7 @@ private fun DashboardScreen(state: BankerUiState, viewModel: BankerViewModel) {
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text("Study Streak & Quest Graph", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                            Text(state.streakPeriodTitle(), fontSize = 12.sp, color = Color.Gray)
+                            Text(state.streakPeriodTitle(), fontSize = 12.sp, color = LocalBankerColors.current.textSecondary)
                         }
                         Box {
                             OutlinedButton(
@@ -311,8 +333,8 @@ private fun DashboardScreen(state: BankerUiState, viewModel: BankerViewModel) {
 
         // Module 14: Overall & Subject-Wise Roadmap (starts at 0% real user progress)
         item {
-            Card {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            OpalCard {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Overall & Subject-Wise Roadmap", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     val overallPct = (state.overallProgress() * 100).toInt()
                     val doneCount = state.topics.count { it.isCompleted }
@@ -336,7 +358,7 @@ private fun DashboardScreen(state: BankerUiState, viewModel: BankerViewModel) {
                         LinearProgressIndicator(
                             progress = { state.subjectProgress(subject) },
                             modifier = Modifier.fillMaxWidth().height(6.dp),
-                            color = BankerNavy
+                            color = LocalBankerColors.current.accent
                         )
                     }
                 }
@@ -357,7 +379,7 @@ private fun StreakLineGraph(points: List<DailyStreakPoint>) {
                 "${selectedPt.fullDateLabel}: ${selectedPt.completedQuests} quest(s) completed",
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = BankerNavy
+                color = LocalBankerColors.current.accent
             )
             Spacer(Modifier.height(4.dp))
         }
@@ -427,7 +449,7 @@ private fun SubjectStudyScreen(state: BankerUiState, viewModel: BankerViewModel)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(BankerNavy.copy(alpha = 0.08f))
+                .background(LocalBankerColors.current.sunk)
                 .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -447,13 +469,13 @@ private fun SubjectStudyScreen(state: BankerUiState, viewModel: BankerViewModel)
         ) {
             // Upgrade #6: Today's Subject Performance & Duration Summary
             item {
-                Card(colors = CardDefaults.cardColors(containerColor = BankerNavy.copy(alpha = 0.06f))) {
+                OpalCard(glowAccent = LocalBankerColors.current.accent) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             "Today's ${subject.label} Summary (${subjectAttempts.size}/${mcqs.size} done • Saved for ${state.todayIso()})",
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp,
-                            color = BankerNavy
+                            color = LocalBankerColors.current.accent
                         )
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("✅ Correct: ${correctAttempts.size} (${correctTime}s)", fontSize = 12.sp, color = BankerEmerald, fontWeight = FontWeight.SemiBold)
@@ -467,8 +489,8 @@ private fun SubjectStudyScreen(state: BankerUiState, viewModel: BankerViewModel)
             if (currentMcq != null) {
                 item {
                     val existingAttempt = todayAttempts[currentMcq.id]
-                    Card {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OpalCard(glowAccent = LocalBankerColors.current.emerald) {
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
                                 Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -519,12 +541,12 @@ private fun SubjectStudyScreen(state: BankerUiState, viewModel: BankerViewModel)
                             )
 
                             if (state.mcqFeedback.isNotBlank()) {
-                                Text(state.mcqFeedback, fontSize = 13.sp, color = BankerNavy)
+                                Text(state.mcqFeedback, fontSize = 13.sp, color = LocalBankerColors.current.accent)
                             } else if (existingAttempt != null) {
                                 Text(
                                     "Saved (${existingAttempt.durationSeconds}s) — ${currentMcq.explanation}",
                                     fontSize = 12.sp,
-                                    color = Color.Gray
+                                    color = LocalBankerColors.current.textSecondary
                                 )
                             }
 
@@ -538,8 +560,8 @@ private fun SubjectStudyScreen(state: BankerUiState, viewModel: BankerViewModel)
 
             // Module 8 & 9: Dynamic Topics
             item {
-                Card {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OpalCard {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Add Dynamic Topic (${subject.label})", fontWeight = FontWeight.Bold)
                         OutlinedTextField(
                             value = newTopicTitle,
@@ -573,8 +595,8 @@ private fun SubjectStudyScreen(state: BankerUiState, viewModel: BankerViewModel)
             // Module 9, 10, 11: Topic List & AI Delay Root-Cause Analyzer
             items(subjectTopics, key = { it.id }) { topic ->
                 val daysLeft = topic.daysRemaining()
-                Card {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                OpalCard {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text(topic.title, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                             Checkbox(
@@ -585,7 +607,7 @@ private fun SubjectStudyScreen(state: BankerUiState, viewModel: BankerViewModel)
                         Text(
                             "Start: ${topic.startDateIso} • Target End: ${topic.targetEndDateIso}",
                             fontSize = 12.sp,
-                            color = Color.Gray
+                            color = LocalBankerColors.current.textSecondary
                         )
                         val mins = topic.cumulativeSeconds / 60
                         val countdownText = when {
@@ -667,21 +689,26 @@ private fun TimerScreen(
 
         val mins = state.timerSeconds / 60
         val secs = state.timerSeconds % 60
+        val maxSec = if (state.timerMode == TimerMode.POMODORO_25) 1500f else 3600f
+        val progress = (state.timerSeconds.toFloat() / maxSec).coerceIn(0.02f, 1f)
+        OpalFocusTimerRing(
+            timeText = String.format("%02d:%02d", mins, secs),
+            progressFraction = progress,
+            isRunning = state.isTimerRunning
+        )
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            FilledTonalIconButton(onClick = { viewModel.adjustTimerMinutes(-1) }) {
+            OutlinedButton(onClick = { viewModel.adjustTimerMinutes(-1) }) {
                 Icon(Icons.Default.Remove, contentDescription = "Decrease 1 min")
+                Spacer(Modifier.width(4.dp))
+                Text("-1 min")
             }
-            FinmaRollingDigits(
-                text = String.format("%02d:%02d", mins, secs),
-                fontSize = 48.sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = BankerNavy
-            )
-            FilledTonalIconButton(onClick = { viewModel.adjustTimerMinutes(1) }) {
+            OutlinedButton(onClick = { viewModel.adjustTimerMinutes(1) }) {
                 Icon(Icons.Default.Add, contentDescription = "Increase 1 min")
+                Spacer(Modifier.width(4.dp))
+                Text("+1 min")
             }
         }
 
@@ -783,7 +810,7 @@ private fun MasteryRevisionScreen(state: BankerUiState, viewModel: BankerViewMod
                         Text(
                             "Every wrong Daily MCQ and Mock Test mistake is automatically saved here by subject from day 1 until you crack your exam.",
                             fontSize = 13.sp,
-                            color = Color.Gray
+                            color = LocalBankerColors.current.textSecondary
                         )
                     }
                 }
@@ -815,14 +842,14 @@ private fun MasteryRevisionScreen(state: BankerUiState, viewModel: BankerViewMod
                         Text(
                             "Whenever you miss a Daily MCQ or log a Mock Test mistake, it automatically appears here and loops until you answer with zero mistakes.",
                             fontSize = 13.sp,
-                            color = Color.Gray
+                            color = LocalBankerColors.current.textSecondary
                         )
                     }
                 }
             } else {
                 val current = activeItems.first()
-                Card {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OpalCard {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
                             "${current.question.subject.label} • Remaining in queue: ${activeItems.size} • Past misses: ${current.wrongAttempts}",
                             fontSize = 12.sp,
@@ -881,8 +908,8 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
     ) {
         // Module 2: Mood Journal & Text-Aware OpenUI AI Emotional Support
         item {
-            Card {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            OpalCard {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Mood Journal & AI Emotional Support", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     Column {
                         MoodType.entries.chunked(2).forEach { pair ->
@@ -927,8 +954,8 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
 
         // Module 13: Mock Test AI Analysis with Real Media Inspection + Mistake Sheet Sync
         item {
-            Card {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            OpalCard {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Mock Test AI Analysis", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -1002,8 +1029,8 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
 
         // Module 15: Personalized User Profile (Fully Persisted + Success Banner & Toast)
         item {
-            Card {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            OpalCard {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Personalized Aspirant Profile", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     OutlinedTextField(
                         value = nameInput,
@@ -1051,11 +1078,11 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
                         }
                     }
                     HorizontalDivider()
-                    Text("Backup & Restore Study Data", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = BankerNavy)
+                    Text("Backup & Restore Study Data", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = LocalBankerColors.current.accent)
                     Text(
                         "Future upgrades from v0.7+ automatically preserve all your quizzes, streaks, roadmap & mistake sheet. You can also copy or restore a JSON backup anytime:",
                         fontSize = 11.sp,
-                        color = Color.Gray
+                        color = LocalBankerColors.current.textSecondary
                     )
                     val clipboardManager = LocalClipboardManager.current
                     var restoreInput by remember { mutableStateOf("") }
@@ -1092,7 +1119,7 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
                     Text(
                         "${AppMetadata.APP_NAME} ${AppMetadata.VERSION} • Created by ${AppMetadata.CREATOR} (${AppMetadata.CREATION_DATE})",
                         fontSize = 12.sp,
-                        color = Color.Gray
+                        color = LocalBankerColors.current.textSecondary
                     )
                 }
             }
