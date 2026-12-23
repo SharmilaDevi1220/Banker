@@ -92,73 +92,42 @@ fun BankerTheme(
     darkTheme: Boolean = true,
     content: @Composable () -> Unit
 ) {
-    val target = if (darkTheme) OpalDarkPalette else OpalLightPalette
-    val animSpec = tween<Color>(durationMillis = 260)
-
-    val bg by animateColorAsState(target.bg, animSpec, label = "theme_bg")
-    val surface by animateColorAsState(target.surface, animSpec, label = "theme_surface")
-    val surfaceElevated by animateColorAsState(target.surfaceElevated, animSpec, label = "theme_elevated")
-    val sunk by animateColorAsState(target.sunk, animSpec, label = "theme_sunk")
-    val border by animateColorAsState(target.border, animSpec, label = "theme_border")
-    val accent by animateColorAsState(target.accent, animSpec, label = "theme_accent")
-    val emerald by animateColorAsState(target.emerald, animSpec, label = "theme_emerald")
-    val gold by animateColorAsState(target.gold, animSpec, label = "theme_gold")
-    val danger by animateColorAsState(target.danger, animSpec, label = "theme_danger")
-    val textPrimary by animateColorAsState(target.textPrimary, animSpec, label = "theme_text_p")
-    val textSecondary by animateColorAsState(target.textSecondary, animSpec, label = "theme_text_s")
-    val navBg by animateColorAsState(target.navBg, animSpec, label = "theme_nav")
-
-    val animatedPalette = BankerColors(
-        isDark = darkTheme,
-        bg = bg,
-        surface = surface,
-        surfaceElevated = surfaceElevated,
-        sunk = sunk,
-        border = border,
-        accent = accent,
-        emerald = emerald,
-        gold = gold,
-        danger = danger,
-        textPrimary = textPrimary,
-        textSecondary = textSecondary,
-        navBg = navBg
-    )
-
+    val palette = if (darkTheme) OpalDarkPalette else OpalLightPalette
     val m3Scheme = if (darkTheme) {
         darkColorScheme(
-            primary = accent,
+            primary = palette.accent,
             onPrimary = Color(0xFF060913),
-            secondary = emerald,
+            secondary = palette.emerald,
             onSecondary = Color(0xFF060913),
-            tertiary = gold,
-            background = bg,
-            surface = surface,
-            surfaceVariant = surfaceElevated,
-            onBackground = textPrimary,
-            onSurface = textPrimary,
-            onSurfaceVariant = textSecondary,
-            outline = border,
-            error = danger
+            tertiary = palette.gold,
+            background = palette.bg,
+            surface = palette.surface,
+            surfaceVariant = palette.surfaceElevated,
+            onBackground = palette.textPrimary,
+            onSurface = palette.textPrimary,
+            onSurfaceVariant = palette.textSecondary,
+            outline = palette.border,
+            error = palette.danger
         )
     } else {
         lightColorScheme(
-            primary = accent,
+            primary = palette.accent,
             onPrimary = Color.White,
-            secondary = emerald,
+            secondary = palette.emerald,
             onSecondary = Color.White,
-            tertiary = gold,
-            background = bg,
-            surface = surface,
-            surfaceVariant = sunk,
-            onBackground = textPrimary,
-            onSurface = textPrimary,
-            onSurfaceVariant = textSecondary,
-            outline = border,
-            error = danger
+            tertiary = palette.gold,
+            background = palette.bg,
+            surface = palette.surface,
+            surfaceVariant = palette.sunk,
+            onBackground = palette.textPrimary,
+            onSurface = palette.textPrimary,
+            onSurfaceVariant = palette.textSecondary,
+            outline = palette.border,
+            error = palette.danger
         )
     }
 
-    CompositionLocalProvider(LocalBankerColors provides animatedPalette) {
+    CompositionLocalProvider(LocalBankerColors provides palette) {
         MaterialTheme(
             colorScheme = m3Scheme,
             typography = BankerTypography,
