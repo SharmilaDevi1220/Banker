@@ -4,6 +4,9 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val appVersionName: String = (project.findProperty("versionName") as String?) ?: "0.5"
+val appVersionCode: Int = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 5
+
 android {
     namespace = "com.sharmila.banker"
     compileSdk = 35
@@ -12,8 +15,8 @@ android {
         applicationId = "com.sharmila.banker"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -42,6 +45,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {
