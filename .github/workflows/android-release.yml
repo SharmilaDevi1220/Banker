@@ -37,14 +37,14 @@ jobs:
 
       - name: Build Banker Debug APK
         run: |
-          TAG_NAME="${GITHUB_REF_NAME:-v0.7}"
+          TAG_NAME="${GITHUB_REF_NAME:-v0.8}"
           VER_NUM="${TAG_NAME#v}"
           IFS='.' read -r MAJ MIN PAT <<< "${VER_NUM}"
-          MAJ=${MAJ:-0}; MIN=${MIN:-7}; PAT=${PAT:-0}
+          MAJ=${MAJ:-0}; MIN=${MIN:-8}; PAT=${PAT:-0}
           MAJ=$(echo "$MAJ" | tr -cd '0-9')
           MIN=$(echo "$MIN" | tr -cd '0-9')
           PAT=$(echo "$PAT" | tr -cd '0-9')
-          VER_CODE=$(( ${MAJ:-0} * 1000 + ${MIN:-7} * 10 + ${PAT:-0} ))
+          VER_CODE=$(( ${MAJ:-0} * 1000 + ${MIN:-8} * 10 + ${PAT:-0} ))
           echo "Building Banker versionName=${VER_NUM}, versionCode=${VER_CODE}"
           for i in 1 2 3; do
             echo "Gradle build attempt $i..."
@@ -56,7 +56,7 @@ jobs:
 
       - name: Rename APK with version tag
         run: |
-          TAG_NAME="${GITHUB_REF_NAME:-v0.7}"
+          TAG_NAME="${GITHUB_REF_NAME:-v0.8}"
           cp app/build/outputs/apk/debug/app-debug.apk "Banker-${TAG_NAME}.apk"
 
       - name: Attach APK to GitHub Release
