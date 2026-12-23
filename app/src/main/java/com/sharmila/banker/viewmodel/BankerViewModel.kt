@@ -579,4 +579,40 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
         timerJob?.cancel()
         timerJob = null
     }
+
+    fun exportStudyBackup(): String {
+        val s = _uiState.value
+        return storage.exportJson(
+            PersistedBankerData(
+                profile = s.profile,
+                dailyActivityByDate = s.dailyActivityByDate,
+                topics = s.topics,
+                mcqAttemptsByDate = s.mcqAttemptsByDate,
+                moodEntries = s.moodEntries,
+                revisionQueue = s.revisionQueue,
+                mistakeSheet = s.mistakeSheet,
+                mockReports = s.mockReports
+            )
+        )
+    }
+
+    fun restoreStudyBackup(json: String): Boolean {
+        val restored = storage.parseBackupJson(json) ?: return false
+        storage.save(restored)
+        _uiState.update {
+            it.copy(
+                profile = restored.profile,
+                dailyActivityByDate = restored.dailyActivityByDate,
+                topics = restored.topics,
+                mcqAttemptsByDate = restored.mcqAttemptsByDate,
+                moodEntries = restored.moodEntries,
+                revisionQueue = restored.revisionQueue,
+                mistakeSheet = restored.mistakeSheet,
+                mockReports = restored.mockReports,
+                profileSaveBanner = "Study backup restored successfully! All quizzes, streaks & mistakes loaded."
+            )
+        }
+        return true
+    }
+
 }
