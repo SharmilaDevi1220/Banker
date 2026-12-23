@@ -615,4 +615,12 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
         return true
     }
 
+
+    fun toggleDarkMode() {
+        _uiState.update { state ->
+            state.copy(profile = state.profile.copy(isDarkMode = !state.profile.isDarkMode))
+        }
+        persist()
+    }
+
 }
