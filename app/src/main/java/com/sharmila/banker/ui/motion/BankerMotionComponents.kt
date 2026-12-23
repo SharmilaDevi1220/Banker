@@ -131,36 +131,26 @@ fun OpalStreakFlameBadge(
 ) {
     val colors = LocalBankerColors.current
     val active = streakCount > 0
-    val infinite = rememberInfiniteTransition(label = "opal_flame")
-    val pulseScale by infinite.animateFloat(
-        initialValue = 1f,
-        targetValue = if (active) 1.07f else 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1100, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "opal_flame_scale"
-    )
-    val bg = if (active) colors.gold.copy(alpha = if (colors.isDark) 0.22f else 0.16f) else colors.sunk
-    val border = if (active) colors.gold.copy(alpha = 0.75f) else colors.border
+    val bg = if (active) colors.gold.copy(alpha = if (colors.isDark) 0.20f else 0.14f) else colors.sunk
+    val border = if (active) colors.gold.copy(alpha = 0.65f) else colors.border
     val textCol = if (active) colors.gold else colors.textSecondary
 
     Surface(
         color = bg,
         shape = RoundedCornerShape(999.dp),
         border = BorderStroke(1.dp, border),
-        modifier = modifier.graphicsLayer(scaleX = pulseScale, scaleY = pulseScale)
+        modifier = modifier
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
         ) {
             Text(text = if (active) "🔥 " else "🕯️ ", fontSize = 12.sp)
             FinmaRollingDigits(
                 text = "$streakCount",
                 color = textCol,
                 fontWeight = FontWeight.ExtraBold,
-                fontSize = 13.sp
+                fontSize = 12.5.sp
             )
         }
     }
