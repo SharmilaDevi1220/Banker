@@ -18,6 +18,7 @@ import com.sharmila.banker.ui.theme.BankerDanger
 import com.sharmila.banker.ui.theme.BankerEmerald
 import com.sharmila.banker.ui.theme.BankerGold
 import com.sharmila.banker.ui.theme.BankerNavy
+import com.sharmila.banker.ui.theme.LocalBankerColors
 
 /**
  * OpenUI Lang (thesysdev/openui) Jetpack Compose Renderer for Banker.
@@ -166,7 +167,7 @@ fun OpenUiRenderer(
                 Text(
                     text = if (showSource) "Hide OpenUI Lang" else "View OpenUI Lang",
                     fontSize = 11.sp,
-                    color = BankerNavy
+                    color = LocalBankerColors.current.textPrimary
                 )
             }
         }
@@ -300,7 +301,7 @@ private fun RenderNode(node: OpenUiNode) {
                     text = node.heading,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 12.sp,
-                    color = BankerNavy
+                    color = LocalBankerColors.current.textPrimary
                 )
                 node.items.forEachIndexed { idx, step ->
                     Row(
