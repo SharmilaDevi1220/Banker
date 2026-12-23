@@ -30,9 +30,11 @@ jobs:
 
       - name: Build Banker Debug APK
         run: |
+          TAG_NAME="${GITHUB_REF_NAME:-v0.5}"
+          VER_NUM="${TAG_NAME#v}"
           for i in 1 2 3; do
-            echo "Gradle build attempt $i..."
-            gradle assembleDebug --no-daemon --stacktrace && break
+            echo "Gradle build attempt $i for version ${VER_NUM}..."
+            gradle assembleDebug -PversionName="${VER_NUM}" --no-daemon --stacktrace && break
             if [ "$i" -eq 3 ]; then exit 1; fi
             echo "Transient failure (e.g. Maven 429). Retrying in 15s..."
             sleep 15
@@ -40,7 +42,7 @@ jobs:
 
       - name: Rename APK with version tag
         run: |
-          TAG_NAME="${GITHUB_REF_NAME:-v0.1}"
+          TAG_NAME="${GITHUB_REF_NAME:-v0.5}"
           cp app/build/outputs/apk/debug/app-debug.apk "Banker-${TAG_NAME}.apk"
 
       - name: Attach APK to GitHub Release
