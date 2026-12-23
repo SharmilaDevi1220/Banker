@@ -14,6 +14,13 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.view.WindowCompat
+import com.sharmila.banker.ui.theme.OpalDarkPalette
+import com.sharmila.banker.ui.theme.OpalLightPalette
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.sharmila.banker.notifications.MotivationAlarmReceiver
@@ -58,7 +65,20 @@ class MainActivity : ComponentActivity() {
         )
 
         setContent {
-            BankerTheme {
+            val uiState by viewModel.uiState.collectAsState()
+            val isDark = uiState.profile.isDarkMode
+            SideEffect {
+                val barColor = if (isDark) OpalDarkPalette.bg else OpalLightPalette.bg
+                @Suppress("DEPRECATION")
+                window.statusBarColor = barColor.toArgb()
+                @Suppress("DEPRECATION")
+                window.navigationBarColor = barColor.toArgb()
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !isDark
+                    isAppearanceLightNavigationBars = !isDark
+                }
+            }
+            BankerTheme(darkTheme = isDark) {
                 BankerApp(
                     viewModel = viewModel,
                     onLaunchFloatingTimer = { seconds, isCountdown ->
