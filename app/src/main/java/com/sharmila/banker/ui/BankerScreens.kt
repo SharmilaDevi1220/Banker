@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.widget.Toast
+import java.io.File
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -94,10 +95,14 @@ private fun inspectUriMetadata(context: Context, uri: Uri): Pair<String, String>
 @Composable
 fun BankerApp(
     viewModel: BankerViewModel,
-    onLaunchFloatingTimer: (Long, Boolean) -> Unit
+    onLaunchFloatingTimer: (Long, Boolean) -> Unit,
+    onInstallDownloadedApk: (File) -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
     var activeTab by remember { mutableStateOf(BankerTab.DASHBOARD) }
+    LaunchedEffect(activeTab) {
+        viewModel.setStudyTabActive(activeTab == BankerTab.STUDY)
+    }
     val streakCount = state.currentStreakCount()
     val colors = LocalBankerColors.current
     val isDark = state.profile.isDarkMode
@@ -180,30 +185,87 @@ fun BankerApp(
                 .padding(padding)
         ) {
             when (activeTab) {
-                BankerTab.DASHBOARD -> DashboardScreen(state, viewModel)
+                BankerTab.DASHBOARD -> DashboardScreen(state, viewModel, onInstallDownloadedApk)
                 BankerTab.STUDY -> SubjectStudyScreen(state, viewModel)
                 BankerTab.TIMER -> TimerScreen(state, viewModel, onLaunchFloatingTimer)
                 BankerTab.REVISION -> MasteryRevisionScreen(state, viewModel)
-                BankerTab.AI_HUB -> AiMoodMockProfileScreen(state, viewModel)
+                BankerTab.AI_HUB -> AiMoodMockProfileScreen(state, viewModel, onInstallDownloadedApk)
             }
         }
     }
 }
 
 @Composable
-private fun DashboardScreen(state: BankerUiState, viewModel: BankerViewModel) {
+private fun DashboardScreen(state: BankerUiState, viewModel: BankerViewModel, onInstallDownloadedApk: (File) -> Unit) {
     val context = LocalContext.current
     var periodDropdownOpen by remember { mutableStateOf(false) }
     var alarmHour by remember(state.profile.motivationHour) { mutableIntStateOf(state.profile.motivationHour) }
     var alarmMin by remember(state.profile.motivationMinute) { mutableIntStateOf(state.profile.motivationMinute) }
 
-    val periodPoints = state.streakPointsForSelectedPeriod()
-    val streakCount = state.currentStreakCount()
+    val periodPoints = remember(state.dailyActivityByDate, state.selectedStreakPeriod) {
+        state.streakPointsForSelectedPeriod()
+    }
+    val streakCount = remember(state.dailyActivityByDate) {
+        state.currentStreakCount()
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // In-App Update Banner (shows automatically when a newer GitHub Release exists)
+        item {
+            val upd by viewModel.updateState.collectAsState()
+            val info = upd.updateInfo
+            if (info != null) {
+                val c = LocalBankerColors.current
+                OpalCard(glowAccent = c.emerald) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "Update Available · ${info.latestTag}",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                color = c.emerald
+                            )
+                            Text(
+                                info.releaseName,
+                                fontSize = 12.sp,
+                                color = c.textSecondary,
+                                maxLines = 1
+                            )
+                        }
+                        Button(
+                            onClick = { viewModel.downloadLatestUpdate(onInstallDownloadedApk) },
+                            enabled = !upd.isDownloading,
+                            colors = ButtonDefaults.buttonColors(containerColor = c.emerald),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                if (upd.isDownloading) "${upd.downloadProgress}%" else "Install",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    if (upd.isDownloading) {
+                        LinearProgressIndicator(
+                            progress = { upd.downloadProgress / 100f },
+                            modifier = Modifier.fillMaxWidth().height(6.dp),
+                            color = c.emerald
+                        )
+                    }
+                    if (upd.errorMessage.isNotBlank()) {
+                        Text(upd.errorMessage, fontSize = 11.sp, color = c.danger)
+                    }
+                }
+            }
+        }
+
         // Module 4 + Upgrade #3: Daily Motivation & Alarm Time Picker (Unslopped layout)
         item {
             val c = LocalBankerColors.current
@@ -494,7 +556,7 @@ private fun SubjectStudyScreen(state: BankerUiState, viewModel: BankerViewModel)
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text("⏱ ", fontSize = 12.sp)
                                         FinmaRollingDigits(
-                                            text = if (existingAttempt != null) "${existingAttempt.durationSeconds}s" else "${state.currentMcqElapsedSeconds}s",
+                                            text = if (existingAttempt != null) "${existingAttempt.durationSeconds}s" else "${viewModel.mcqElapsedSeconds.collectAsState().value}s",
                                             color = BankerGold,
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 12.sp
@@ -864,7 +926,7 @@ private fun MasteryRevisionScreen(state: BankerUiState, viewModel: BankerViewMod
 }
 
 @Composable
-private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewModel) {
+private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewModel, onInstallDownloadedApk: (File) -> Unit) {
     val context = LocalContext.current
 
     // Module 2: Mood Journal
@@ -1066,6 +1128,44 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
                                 modifier = Modifier.fillMaxWidth().padding(10.dp)
                             )
                         }
+                    }
+                    HorizontalDivider()
+                    val upd by viewModel.updateState.collectAsState()
+                    val c = LocalBankerColors.current
+                    Text("App Updates (${AppMetadata.VERSION})", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = c.accent)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { viewModel.checkForAppUpdate(silent = false) },
+                            enabled = !upd.isChecking && !upd.isDownloading
+                        ) {
+                            Text(if (upd.isChecking) "Checking..." else "Check for Updates", fontSize = 12.sp)
+                        }
+                        val info = upd.updateInfo
+                        if (info != null) {
+                            Button(
+                                onClick = { viewModel.downloadLatestUpdate(onInstallDownloadedApk) },
+                                enabled = !upd.isDownloading,
+                                colors = ButtonDefaults.buttonColors(containerColor = c.emerald)
+                            ) {
+                                Text(
+                                    if (upd.isDownloading) "Downloading ${upd.downloadProgress}%" else "Install ${info.latestTag}",
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                    }
+                    if (upd.isDownloading) {
+                        LinearProgressIndicator(
+                            progress = { upd.downloadProgress / 100f },
+                            modifier = Modifier.fillMaxWidth().height(6.dp),
+                            color = c.emerald
+                        )
+                    }
+                    if (upd.statusMessage.isNotBlank()) {
+                        Text(upd.statusMessage, fontSize = 12.sp, color = c.emerald)
+                    }
+                    if (upd.errorMessage.isNotBlank()) {
+                        Text(upd.errorMessage, fontSize = 12.sp, color = c.danger)
                     }
                     HorizontalDivider()
                     Text("Backup & Restore Study Data", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = LocalBankerColors.current.accent)
