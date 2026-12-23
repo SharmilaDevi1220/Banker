@@ -4,8 +4,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val appVersionName: String = (project.findProperty("versionName") as String?) ?: "0.5"
-val appVersionCode: Int = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 5
+val appVersionName: String = (project.findProperty("versionName") as String?) ?: "0.7"
+val appVersionCode: Int = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 70
 
 android {
     namespace = "com.sharmila.banker"
@@ -24,9 +24,25 @@ android {
         }
     }
 
+    signingConfigs {
+        getByName("debug") {
+            val persistentKeystore = file("banker-signing.jks")
+            if (persistentKeystore.exists()) {
+                storeFile = persistentKeystore
+                storePassword = "banker_release_key_2026"
+                keyAlias = "banker"
+                keyPassword = "banker_release_key_2026"
+            }
+        }
+    }
+
     buildTypes {
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("debug")
+        }
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
