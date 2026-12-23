@@ -1,5 +1,6 @@
 package com.sharmila.banker.model
 
+import com.sharmila.banker.BuildConfig
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import java.util.UUID
@@ -8,7 +9,7 @@ object AppMetadata {
     const val APP_NAME = "Banker"
     const val CREATOR = "Sharmila Devi"
     const val CREATION_DATE = "17/12/2026"
-    const val VERSION = "v0.0"
+    val VERSION: String = "v${BuildConfig.VERSION_NAME}"
     const val TARGET_AUDIENCE = "Bank Exam Students & Aspirants (IBPS PO/Clerk, SBI PO/Clerk, RBI, RRB)"
     const val REPOSITORY_URL = "https://github.com/SharmilaDevi1220/Banker.git"
 }
@@ -32,7 +33,14 @@ enum class MoodType(val label: String, val emoji: String) {
 
 enum class RevisionBucket(val label: String) {
     YESTERDAY("Yesterday Revision"),
-    ONE_WEEK("One-Week Revision")
+    ONE_WEEK("One-Week / Weekend")
+}
+
+enum class StreakPeriod(val label: String) {
+    THIS_WEEK("This Week"),
+    LAST_WEEK("Last Week"),
+    THIS_MONTH("This Month"),
+    LAST_MONTH("Last Month")
 }
 
 enum class MockPortal(val label: String) {
@@ -49,8 +57,9 @@ enum class TimerMode(val label: String) {
 
 data class DailyStreakPoint(
     val dayLabel: String,
+    val fullDateLabel: String,
     val completedQuests: Int,
-    val dateIso: String = LocalDate.now().toString()
+    val dateIso: String
 )
 
 data class MoodEntry(
@@ -69,6 +78,15 @@ data class McqQuestion(
     val correctIndex: Int,
     val explanation: String,
     val topicTag: String
+)
+
+data class McqAttemptRecord(
+    val questionId: String,
+    val subject: Subject,
+    val selectedOption: Int,
+    val isCorrect: Boolean,
+    val durationSeconds: Long,
+    val dateIso: String = LocalDate.now().toString()
 )
 
 data class StudyTopic(
@@ -97,14 +115,27 @@ data class RevisionItem(
     val question: McqQuestion,
     val bucket: RevisionBucket,
     val wrongAttempts: Int = 1,
-    val mastered: Boolean = false
+    val mastered: Boolean = false,
+    val addedDateIso: String = LocalDate.now().toString()
+)
+
+data class MistakeRecord(
+    val id: String = UUID.randomUUID().toString(),
+    val subject: Subject,
+    val source: String,
+    val title: String,
+    val mistakeDetail: String,
+    val correctionNote: String,
+    val dateIso: String = LocalDate.now().toString()
 )
 
 data class MockTestReport(
     val id: String = UUID.randomUUID().toString(),
     val portal: MockPortal,
+    val subject: Subject,
     val examTitle: String,
     val attachmentName: String,
+    val attachmentMeta: String,
     val notes: String,
     val repeatedMistakes: List<String>,
     val newMistakes: List<String>,
@@ -118,5 +149,8 @@ data class UserProfile(
     val targetExam: String = "IBPS PO / SBI PO 2026",
     val dailyGoalMinutes: Int = 180,
     val twoMinuteNudgeEnabled: Boolean = true,
-    val dailyQuoteNotificationEnabled: Boolean = true
+    val dailyQuoteNotificationEnabled: Boolean = true,
+    val motivationHour: Int = 8,
+    val motivationMinute: Int = 0,
+    val geminiApiKey: String = ""
 )
