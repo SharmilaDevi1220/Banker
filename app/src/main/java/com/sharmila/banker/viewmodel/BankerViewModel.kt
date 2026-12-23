@@ -9,6 +9,8 @@ import com.sharmila.banker.data.BankerStorage
 import com.sharmila.banker.data.PersistedBankerData
 import com.sharmila.banker.model.*
 import com.sharmila.banker.notifications.MotivationAlarmReceiver
+import com.sharmila.banker.update.*
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -156,6 +158,13 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
     private val storage = BankerStorage(application.applicationContext)
     private val _uiState: MutableStateFlow<BankerUiState>
     val uiState: StateFlow<BankerUiState>
+    private val _isDarkMode: MutableStateFlow<Boolean>
+    val isDarkMode: StateFlow<Boolean>
+    private val _mcqElapsedSeconds = MutableStateFlow(0L)
+    val mcqElapsedSeconds: StateFlow<Long> = _mcqElapsedSeconds.asStateFlow()
+    private var isStudyTabActive = false
+    private val _updateState = MutableStateFlow(AppUpdateUiState())
+    val updateState: StateFlow<AppUpdateUiState> = _updateState.asStateFlow()
 
     private var timerJob: Job? = null
     private var mcqTimerJob: Job? = null
@@ -175,22 +184,25 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
             )
         )
         uiState = _uiState.asStateFlow()
-        startMcqQuestionTimer()
+        _isDarkMode = MutableStateFlow(saved.profile.isDarkMode)
+        isDarkMode = _isDarkMode.asStateFlow()
+        checkForAppUpdate(silent = true)
     }
 
     private fun persist(state: BankerUiState) {
-        storage.save(
-            PersistedBankerData(
-                profile = state.profile,
-                dailyActivityByDate = state.dailyActivityByDate,
-                topics = state.topics,
-                mcqAttemptsByDate = state.mcqAttemptsByDate,
-                moodEntries = state.moodEntries,
-                revisionQueue = state.revisionQueue,
-                mistakeSheet = state.mistakeSheet,
-                mockReports = state.mockReports
-            )
+        val snapshot = PersistedBankerData(
+            profile = state.profile,
+            dailyActivityByDate = state.dailyActivityByDate,
+            topics = state.topics,
+            mcqAttemptsByDate = state.mcqAttemptsByDate,
+            moodEntries = state.moodEntries,
+            revisionQueue = state.revisionQueue,
+            mistakeSheet = state.mistakeSheet,
+            mockReports = state.mockReports
         )
+        viewModelScope.launch(Dispatchers.IO) {
+            storage.save(snapshot)
+        }
     }
 
     private fun incrementTodayActivity(map: Map<String, Int>, delta: Int = 1): Map<String, Int> {
@@ -199,19 +211,31 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
         return map + (today to (current + delta))
     }
 
+    fun setStudyTabActive(active: Boolean) {
+        isStudyTabActive = active
+        if (active) {
+            if (mcqTimerJob?.isActive != true) startMcqQuestionTimer()
+        } else {
+            mcqTimerJob?.cancel()
+            mcqTimerJob = null
+        }
+    }
+
     private fun startMcqQuestionTimer() {
         mcqTimerJob?.cancel()
-        _uiState.update { it.copy(currentMcqElapsedSeconds = 0L) }
+        _mcqElapsedSeconds.value = 0L
+        if (!isStudyTabActive) return
         mcqTimerJob = viewModelScope.launch {
-            while (true) {
+            while (isStudyTabActive) {
                 delay(1000L)
-                _uiState.update { st ->
-                    val subj = st.selectedSubject
-                    val mcqs = BankerRepository.dailyMcqsForDate(subj)
-                    val idx = st.mcqIndexBySubject[subj] ?: 0
-                    val q = mcqs.getOrNull(idx)
-                    val alreadyAnswered = q != null && st.todayAttempts().containsKey(q.id)
-                    if (alreadyAnswered) st else st.copy(currentMcqElapsedSeconds = st.currentMcqElapsedSeconds + 1L)
+                val st = _uiState.value
+                val subj = st.selectedSubject
+                val mcqs = BankerRepository.dailyMcqsForDate(subj)
+                val idx = st.mcqIndexBySubject[subj] ?: 0
+                val q = mcqs.getOrNull(idx)
+                val alreadyAnswered = q != null && st.todayAttempts().containsKey(q.id)
+                if (!alreadyAnswered) {
+                    _mcqElapsedSeconds.value = _mcqElapsedSeconds.value + 1L
                 }
             }
         }
@@ -289,7 +313,7 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
 
         val name = state.profile.aspirantName
         val isCorrect = selectedOption == question.correctIndex
-        val duration = state.currentMcqElapsedSeconds.coerceAtLeast(1L)
+        val duration = _mcqElapsedSeconds.value.coerceAtLeast(1L)
         val subjectQuestions = BankerRepository.dailyMcqsForDate(question.subject)
 
         val record = McqAttemptRecord(
@@ -598,7 +622,8 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun restoreStudyBackup(json: String): Boolean {
         val restored = storage.parseBackupJson(json) ?: return false
-        storage.save(restored)
+        _isDarkMode.value = restored.profile.isDarkMode
+        viewModelScope.launch(Dispatchers.IO) { storage.save(restored) }
         _uiState.update {
             it.copy(
                 profile = restored.profile,
@@ -617,10 +642,95 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
 
 
     fun toggleDarkMode() {
+        val nextDark = !_uiState.value.profile.isDarkMode
+        _isDarkMode.value = nextDark
         _uiState.update { state ->
-            state.copy(profile = state.profile.copy(isDarkMode = !state.profile.isDarkMode))
+            state.copy(profile = state.profile.copy(isDarkMode = nextDark))
         }
         persist(_uiState.value)
+    }
+
+
+    fun checkForAppUpdate(silent: Boolean = false) {
+        if (_updateState.value.isChecking || _updateState.value.isDownloading) return
+        _updateState.update {
+            it.copy(
+                isChecking = true,
+                errorMessage = "",
+                statusMessage = if (silent) it.statusMessage else "Checking GitHub releases..."
+            )
+        }
+        viewModelScope.launch {
+            val result = AppUpdater.checkLatestRelease(AppMetadata.VERSION)
+            result.onSuccess { info ->
+                if (info != null) {
+                    _updateState.update {
+                        it.copy(
+                            isChecking = false,
+                            updateInfo = info,
+                            statusMessage = "Update ${info.latestTag} is ready to install.",
+                            errorMessage = ""
+                        )
+                    }
+                } else {
+                    _updateState.update {
+                        it.copy(
+                            isChecking = false,
+                            updateInfo = null,
+                            statusMessage = if (silent) "" else "Banker ${AppMetadata.VERSION} is up to date.",
+                            errorMessage = ""
+                        )
+                    }
+                }
+            }.onFailure { err ->
+                _updateState.update {
+                    it.copy(
+                        isChecking = false,
+                        statusMessage = "",
+                        errorMessage = if (silent) "" else (err.message ?: "Could not check for updates.")
+                    )
+                }
+            }
+        }
+    }
+
+    fun downloadLatestUpdate(onApkReady: (java.io.File) -> Unit) {
+        val info = _updateState.value.updateInfo ?: return
+        if (_updateState.value.isDownloading) return
+        _updateState.update {
+            it.copy(
+                isDownloading = true,
+                downloadProgress = 0,
+                errorMessage = "",
+                statusMessage = "Downloading ${info.apkFileName}..."
+            )
+        }
+        viewModelScope.launch {
+            val result = AppUpdater.downloadApk(
+                context = getApplication(),
+                info = info,
+                onProgress = { pct ->
+                    _updateState.update { it.copy(downloadProgress = pct) }
+                }
+            )
+            result.onSuccess { file ->
+                _updateState.update {
+                    it.copy(
+                        isDownloading = false,
+                        downloadProgress = 100,
+                        statusMessage = "Downloaded ${info.latestTag}. Launching installer..."
+                    )
+                }
+                onApkReady(file)
+            }.onFailure { err ->
+                _updateState.update {
+                    it.copy(
+                        isDownloading = false,
+                        errorMessage = err.message ?: "APK download failed."
+                    )
+                }
+            }
+        }
     }
 
 }
