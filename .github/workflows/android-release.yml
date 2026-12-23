@@ -28,13 +28,27 @@ jobs:
         with:
           gradle-version: "8.11.1"
 
+      - name: Prepare Consistent Signing Keystore
+        run: |
+          if [ -f app/banker-signing.jks.b64 ]; then
+            base64 -d app/banker-signing.jks.b64 > app/banker-signing.jks
+            echo "Decoded persistent Banker signing keystore for seamless in-place upgrades."
+          fi
+
       - name: Build Banker Debug APK
         run: |
-          TAG_NAME="${GITHUB_REF_NAME:-v0.5}"
+          TAG_NAME="${GITHUB_REF_NAME:-v0.7}"
           VER_NUM="${TAG_NAME#v}"
+          IFS='.' read -r MAJ MIN PAT <<< "${VER_NUM}"
+          MAJ=${MAJ:-0}; MIN=${MIN:-7}; PAT=${PAT:-0}
+          MAJ=$(echo "$MAJ" | tr -cd '0-9')
+          MIN=$(echo "$MIN" | tr -cd '0-9')
+          PAT=$(echo "$PAT" | tr -cd '0-9')
+          VER_CODE=$(( ${MAJ:-0} * 1000 + ${MIN:-7} * 10 + ${PAT:-0} ))
+          echo "Building Banker versionName=${VER_NUM}, versionCode=${VER_CODE}"
           for i in 1 2 3; do
-            echo "Gradle build attempt $i for version ${VER_NUM}..."
-            gradle assembleDebug -PversionName="${VER_NUM}" --no-daemon --stacktrace && break
+            echo "Gradle build attempt $i..."
+            gradle assembleDebug -PversionName="${VER_NUM}" -PversionCode="${VER_CODE}" --no-daemon --stacktrace && break
             if [ "$i" -eq 3 ]; then exit 1; fi
             echo "Transient failure (e.g. Maven 429). Retrying in 15s..."
             sleep 15
@@ -42,7 +56,7 @@ jobs:
 
       - name: Rename APK with version tag
         run: |
-          TAG_NAME="${GITHUB_REF_NAME:-v0.5}"
+          TAG_NAME="${GITHUB_REF_NAME:-v0.7}"
           cp app/build/outputs/apk/debug/app-debug.apk "Banker-${TAG_NAME}.apk"
 
       - name: Attach APK to GitHub Release
