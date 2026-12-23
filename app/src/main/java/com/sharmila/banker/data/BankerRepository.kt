@@ -366,33 +366,49 @@ object BankerRepository {
 
 object AiCoachEngine {
 
+    private fun esc(s: String): String = s.replace("\\", "\\\\").replace("\"", "'").replace("\n", " ")
+
     fun generateEmotionalSupport(name: String, mood: MoodType, journalText: String): String {
         val lower = journalText.lowercase()
         val extraHint = when {
             lower.contains("mock") || lower.contains("score") || lower.contains("percentile") ->
-                " Mock scores fluctuate before they jump — treat today's percentile as a diagnostic map, not a verdict."
+                "Mock scores fluctuate before they jump — treat today's percentile as a diagnostic map, not a verdict."
             lower.contains("puzzle") || lower.contains("quant") || lower.contains("math") ->
-                " Tough puzzles and Quant sets feel heavy right before the pattern clicks. Do just 3 untimed questions first."
+                "Tough puzzles and Quant sets feel heavy right before the pattern clicks. Do just 3 untimed questions first."
             lower.contains("sleep") || lower.contains("exhaust") || lower.contains("burnout") ->
-                " Rest is part of exam preparation, not a break from it. Take a 20-minute recharge, then do one 2-minute start."
-            else -> ""
+                "Rest is part of exam preparation. Take a 20-minute recharge, then do one 2-minute start."
+            else ->
+                "Every 2-minute start compounds into bank exam selection confidence."
+        }
+
+        val variant = when (mood) {
+            MoodType.MOTIVATED, MoodType.CONFIDENT -> "success"
+            MoodType.STRESSED, MoodType.ANXIOUS -> "warning"
+            else -> "info"
         }
 
         val core = when (mood) {
             MoodType.MOTIVATED ->
-                "Love that energy, $name! Channel this momentum into your hardest subject first while your focus is peak — lock in a 25-minute timer block right now."
+                "Love that energy, $name! Channel this momentum into your hardest subject first while your focus is peak."
             MoodType.CALM ->
-                "A calm mind is a superpower in IBPS & SBI exams, $name. Use this steady clarity to clear your Daily 5 MCQs with 100% accuracy."
+                "A calm mind is a superpower in IBPS & SBI exams, $name. Use this steady clarity to clear your Daily 5 MCQs."
             MoodType.STRESSED ->
-                "Take one slow breath, $name. You do not need to finish the whole syllabus today — shrink your target to just 2 minutes on one small topic, and let momentum carry you."
+                "Take one slow breath, $name. Shrink today's goal to just 2 minutes on one small topic and let momentum carry you."
             MoodType.TIRED ->
-                "You have been working hard, $name. Switch to lighter revision — review Yesterday's missed MCQs or Static GK flashcards for 10 gentle minutes, then rest guilt-free."
+                "You have been working hard, $name. Switch to light Yesterday Revision or Static GK for 10 minutes, then rest guilt-free."
             MoodType.CONFIDENT ->
-                "That confidence is earned, $name! Test it today with a timed 25-minute drill or a full mock section, and log any tiny slip-ups into your Mastery Revision queue."
+                "That confidence is earned, $name! Test it with a timed 25-minute block and log any tiny slip-ups into Mastery Revision."
             MoodType.ANXIOUS ->
-                "It is completely normal to feel exam pressure, $name. Anxiety shrinks the moment action starts — open one easy MCQ right now and prove to your brain that you are in control."
+                "Exam pressure is completely normal, $name. Anxiety shrinks the moment action starts — solve one easy MCQ right now."
         }
-        return core + extraHint
+
+        return """
+            header = CardHeader("${esc(mood.emoji + " AI Coach for " + name)}", "Mood: ${esc(mood.label)} • OpenUI Emotional Support")
+            callout = Callout("$variant", "Empathetic Guidance", "${esc(core)}")
+            steps = Steps("Your Next 2-Minute Action", ["${esc(extraHint)}", "Start a 25-minute focus block or clear 1 Daily MCQ right now."])
+            tags = TagBlock(["${esc(mood.label)}", "2-Min Rule", "Banker AI"])
+            root = Card([header, callout, steps, tags])
+        """.trimIndent()
     }
 
     fun analyzeDelayRootCause(name: String, topic: StudyTopic, reason: String): String {
@@ -411,14 +427,13 @@ object AiCoachEngine {
         }
 
         val minutesLogged = topic.cumulativeSeconds / 60
-        return buildString {
-            appendLine("Root Cause Identified: $rootCause")
-            appendLine("Context: $name logged $minutesLogged min on '${topic.title}' before missing ${topic.targetEndDateIso}.")
-            appendLine("Concrete Correction Plan:")
-            appendLine("1. Break '${topic.title}' into two 25-minute floating-timer micro-blocks over the next 48 hours.")
-            appendLine("2. Watch at most one targeted concept video (use Banker's floating bubble over YouTube) and immediately solve 5 practice MCQs.")
-            appendLine("3. Move any missed question into Mastery Revision and set a realistic buffer (+2 days) on your next topic.")
-        }.trim()
+        return """
+            header = CardHeader("AI Delay Root-Cause Analysis", "${esc(topic.title)} • Logged $minutesLogged min")
+            callout = Callout("warning", "Root Cause Identified", "${esc(rootCause)} (missed target ${esc(topic.targetEndDateIso)})")
+            steps = Steps("Concrete Correction Plan for ${esc(name)}", ["Break '${esc(topic.title)}' into two 25-minute floating-timer blocks over the next 48 hours.", "Watch at most one targeted concept video with Banker's floating bubble over YouTube, then solve 5 MCQs.", "Move missed questions into Mastery Revision and add a +2 day buffer on the next topic."])
+            tags = TagBlock(["${esc(topic.subject.shortLabel)}", "Recovery Plan", "Zero Delay"])
+            root = Card([header, callout, steps, tags])
+        """.trimIndent()
     }
 
     fun analyzeMockTest(
@@ -453,22 +468,38 @@ object AiCoachEngine {
         if (lower.contains("rc") || lower.contains("para") || lower.contains("vocab")) {
             fresh += "Inference-heavy Reading Comprehension phrasing and unfamiliar contextual vocabulary."
         }
+        val titleClean = examTitle.ifBlank { "${portal.label} Full Mock" }
+        val attachClean = attachmentName.ifBlank { "Notes-only review" }
         if (fresh.isEmpty()) {
-            fresh += "New exam-pattern phrasing spotted in ${examTitle.ifBlank { portal.label + " Mock" }} (${attachmentName.ifBlank { "notes-only review" }})."
+            fresh += "New exam-pattern phrasing spotted in $titleClean ($attachClean)."
         }
 
         steps += "$name, spend 25 minutes re-solving every skipped and incorrect question from this ${portal.label} mock without a timer."
-        steps += "Tag the top 2 weak topics under Dynamic Topics with a 3-day target countdown."
-        steps += "Run your Yesterday & One-Week Mastery Revision loop until you hit 0 mistakes before attempting the next mock."
+        steps += "Add the top 2 weak topics under Dynamic Topics with a 3-day target countdown."
+        steps += "Clear your Yesterday & One-Week Mastery Revision loop with 0 mistakes before the next mock."
+
+        val repArgs = repeated.joinToString(", ") { "\"${esc(it)}\"" }
+        val newArgs = fresh.joinToString(", ") { "\"${esc(it)}\"" }
+        val stepArgs = steps.joinToString(", ") { "\"${esc(it)}\"" }
+
+        val openUi = """
+            header = CardHeader("${esc(portal.label + " • " + titleClean)}", "Attachment: ${esc(attachClean)}")
+            rep = ListBlock("Repeated Mistakes", "danger", [$repArgs])
+            freshList = ListBlock("New Mistakes", "warning", [$newArgs])
+            plan = Steps("Next Steps for ${esc(name)}", [$stepArgs])
+            tags = TagBlock(["${esc(portal.label)}", "Mock AI", "Accuracy"])
+            root = Card([header, rep, freshList, plan, tags])
+        """.trimIndent()
 
         return MockTestReport(
             portal = portal,
-            examTitle = examTitle.ifBlank { "${portal.label} Full Mock" },
-            attachmentName = attachmentName.ifBlank { "No media attached" },
+            examTitle = titleClean,
+            attachmentName = attachClean,
             notes = notes,
             repeatedMistakes = repeated,
             newMistakes = fresh,
-            nextSteps = steps
+            nextSteps = steps,
+            openUiLang = openUi
         )
     }
 }
