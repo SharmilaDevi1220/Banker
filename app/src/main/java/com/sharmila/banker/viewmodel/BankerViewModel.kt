@@ -620,7 +620,7 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { state ->
             state.copy(profile = state.profile.copy(isDarkMode = !state.profile.isDarkMode))
         }
-        persist()
+        persist(_uiState.value)
     }
 
 }
