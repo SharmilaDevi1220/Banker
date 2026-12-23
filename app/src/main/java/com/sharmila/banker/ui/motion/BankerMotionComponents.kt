@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -98,33 +99,22 @@ fun OpalCard(
 ) {
     val colors = LocalBankerColors.current
     val borderColor = if (glowAccent != null) {
-        glowAccent.copy(alpha = if (colors.isDark) 0.45f else 0.35f)
+        glowAccent.copy(alpha = if (colors.isDark) 0.28f else 0.24f)
     } else {
         colors.border
-    }
-    val containerBrush = if (colors.isDark && glowAccent != null) {
-        Brush.verticalGradient(
-            colors = listOf(
-                glowAccent.copy(alpha = 0.10f),
-                colors.surface
-            )
-        )
-    } else {
-        Brush.verticalGradient(listOf(colors.surface, colors.surface))
     }
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(16.dp),
         color = colors.surface,
         border = BorderStroke(1.dp, borderColor),
-        shadowElevation = if (colors.isDark) 0.dp else 2.dp
+        shadowElevation = if (colors.isDark) 0.dp else 1.dp
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(containerBrush)
-                .padding(16.dp),
+                .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             content = content
         )
@@ -189,50 +179,44 @@ fun OpalFloatingNavBar(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(Color.Transparent)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .navigationBarsPadding()
+            .padding(horizontal = 14.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center
     ) {
         Surface(
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(18.dp),
             color = colors.navBg,
-            border = BorderStroke(1.dp, colors.border.copy(alpha = if (colors.isDark) 0.85f else 0.9f)),
-            shadowElevation = if (colors.isDark) 10.dp else 6.dp,
+            border = BorderStroke(1.dp, colors.border),
+            shadowElevation = if (colors.isDark) 6.dp else 4.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 BankerTab.entries.forEach { tab ->
                     val selected = tab == activeTab
                     val pillColor by animateColorAsState(
-                        targetValue = if (selected) colors.accent.copy(alpha = if (colors.isDark) 0.18f else 0.12f) else Color.Transparent,
-                        animationSpec = tween(220),
+                        targetValue = if (selected) colors.accent.copy(alpha = if (colors.isDark) 0.14f else 0.10f) else Color.Transparent,
+                        animationSpec = tween(180),
                         label = "nav_pill_${tab.name}"
                     )
                     val contentColor by animateColorAsState(
                         targetValue = if (selected) colors.accent else colors.textSecondary,
-                        animationSpec = tween(200),
+                        animationSpec = tween(160),
                         label = "nav_tint_${tab.name}"
-                    )
-                    val scale by animateFloatAsState(
-                        targetValue = if (selected) 1.04f else 1f,
-                        animationSpec = spring(dampingRatio = 0.62f, stiffness = 420f),
-                        label = "nav_scale_${tab.name}"
                     )
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
                             .weight(1f)
-                            .graphicsLayer(scaleX = scale, scaleY = scale)
-                            .clip(RoundedCornerShape(20.dp))
+                            .clip(RoundedCornerShape(12.dp))
                             .background(pillColor)
                             .clickable { onSelectTab(tab) }
-                            .padding(vertical = 7.dp)
+                            .padding(vertical = 5.dp)
                     ) {
                         Icon(
                             imageVector = when (tab) {
@@ -244,13 +228,12 @@ fun OpalFloatingNavBar(
                             },
                             contentDescription = tab.label,
                             tint = contentColor,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(18.dp)
                         )
-                        Spacer(Modifier.height(2.dp))
                         Text(
                             text = tab.label,
-                            fontSize = 10.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            fontSize = 9.5.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                             color = contentColor,
                             maxLines = 1
                         )
@@ -412,46 +395,48 @@ fun FoldCalendarTabStrip(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(colors.sunk)
-            .horizontalScroll(rememberScrollState())
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         StreakPeriod.entries.forEach { period ->
             val selected = period == selectedPeriod
+            val shortLabel = when (period) {
+                StreakPeriod.THIS_WEEK -> "This Wk"
+                StreakPeriod.LAST_WEEK -> "Last Wk"
+                StreakPeriod.THIS_MONTH -> "This Mo"
+                StreakPeriod.LAST_MONTH -> "Last Mo"
+            }
             val bgColor by animateColorAsState(
                 targetValue = if (selected) colors.accent else Color.Transparent,
-                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                animationSpec = tween(180),
                 label = "fold_tab_bg_${period.name}"
             )
             val txtColor by animateColorAsState(
                 targetValue = if (selected) {
-                    if (colors.isDark) Color(0xFF030611) else Color.White
+                    if (colors.isDark) Color(0xFF060913) else Color.White
                 } else {
                     colors.textSecondary
                 },
-                animationSpec = tween(160),
+                animationSpec = tween(150),
                 label = "fold_tab_txt_${period.name}"
-            )
-            val scale by animateFloatAsState(
-                targetValue = if (selected) 1.02f else 1f,
-                animationSpec = spring(dampingRatio = 0.65f, stiffness = 400f),
-                label = "fold_tab_scale_${period.name}"
             )
             Surface(
                 color = bgColor,
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(9.dp),
                 modifier = Modifier
-                    .graphicsLayer(scaleX = scale, scaleY = scale)
+                    .weight(1f)
                     .clickable { onSelectPeriod(period) }
             ) {
                 Text(
-                    text = period.label,
+                    text = shortLabel,
                     color = txtColor,
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
                 )
             }
         }
@@ -683,13 +668,7 @@ fun FoldScrubbableStreakGraph(
                         )
                     }
                 }
-                Text(
-                    text = "Drag or tap across the graph to inspect each day",
-                    fontSize = 10.sp,
-                    color = colors.textSecondary,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
-                )
+
             }
         }
 
