@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.sp
 import com.sharmila.banker.data.BankerRepository
 import com.sharmila.banker.model.*
 import com.sharmila.banker.notifications.StudyReminderWorker
+import com.sharmila.banker.ui.motion.*
 import com.sharmila.banker.ui.openui.OpenUiRenderer
 import com.sharmila.banker.ui.theme.BankerDanger
 import com.sharmila.banker.ui.theme.BankerEmerald
@@ -113,13 +114,18 @@ fun BankerApp(
                                 shape = RoundedCornerShape(999.dp),
                                 border = BorderStroke(1.dp, BankerGold)
                             ) {
-                                Text(
-                                    text = "🔥 $streakCount",
-                                    color = Color.White,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 12.sp,
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
+                                ) {
+                                    Text("🔥 ", fontSize = 12.sp)
+                                    FinmaRollingDigits(
+                                        text = "$streakCount",
+                                        color = Color.White,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 12.sp
+                                    )
+                                }
                             }
                         }
                         Text(
@@ -254,10 +260,10 @@ private fun DashboardScreen(state: BankerUiState, viewModel: BankerViewModel) {
             }
         }
 
-        // Module 1 + Upgrade #1: Study Streak & Interactive Line Graph with Calendar Period Dropdown
+        // Module 1 + Upgrade #1 + v0.6 Fold & Duolingo Scrubbable Streak Graph
         item {
             Card {
-                Column(Modifier.padding(16.dp)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -291,15 +297,14 @@ private fun DashboardScreen(state: BankerUiState, viewModel: BankerViewModel) {
                             }
                         }
                     }
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        "Current Consistency Streak: 🔥 $streakCount day(s) (100% live tracked activity)",
-                        fontSize = 12.sp,
-                        color = BankerEmerald,
-                        fontWeight = FontWeight.SemiBold
+                    FoldCalendarTabStrip(
+                        selectedPeriod = state.selectedStreakPeriod,
+                        onSelectPeriod = { viewModel.selectStreakPeriod(it) }
                     )
-                    Spacer(Modifier.height(10.dp))
-                    StreakLineGraph(periodPoints)
+                    FoldScrubbableStreakGraph(
+                        points = periodPoints,
+                        streakCount = streakCount
+                    )
                 }
             }
         }
@@ -470,58 +475,48 @@ private fun SubjectStudyScreen(state: BankerUiState, viewModel: BankerViewModel)
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text("Daily 5 MCQs • ${subject.shortLabel}", fontWeight = FontWeight.Bold)
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text(
-                                        text = if (existingAttempt != null) "⏱ ${existingAttempt.durationSeconds}s" else "⏱ ${state.currentMcqElapsedSeconds}s",
-                                        color = BankerGold,
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text("⏱ ", fontSize = 12.sp)
+                                        FinmaRollingDigits(
+                                            text = if (existingAttempt != null) "${existingAttempt.durationSeconds}s" else "${state.currentMcqElapsedSeconds}s",
+                                            color = BankerGold,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                    FinmaRollingDigits(
+                                        text = "Q${currentIdx + 1}/${mcqs.size}",
+                                        color = BankerEmerald,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 12.sp
                                     )
-                                    Text("Q${currentIdx + 1}/${mcqs.size}", color = BankerEmerald, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                 }
                             }
+                            DuolingoMcqProgressBar(
+                                answeredCount = subjectAttempts.size,
+                                totalCount = mcqs.size,
+                                justAnsweredCorrect = state.showCelebrationBurst || (existingAttempt?.isCorrect == true)
+                            )
                             Text(currentMcq.question, fontWeight = FontWeight.Medium)
 
                             currentMcq.options.forEachIndexed { idx, opt ->
-                                val chosen = existingAttempt?.selectedOption
-                                val bg = when {
-                                    chosen == null -> Color.Transparent
-                                    idx == currentMcq.correctIndex -> BankerEmerald.copy(alpha = 0.16f)
-                                    idx == chosen -> BankerDanger.copy(alpha = 0.16f)
-                                    else -> Color.Transparent
-                                }
-                                OutlinedCard(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable(enabled = existingAttempt == null) {
-                                            viewModel.answerDailyMcq(currentMcq, idx)
-                                        },
-                                    colors = CardDefaults.outlinedCardColors(containerColor = bg)
-                                ) {
-                                    Text(opt, modifier = Modifier.padding(12.dp), fontSize = 14.sp)
-                                }
+                                BrilliantSpringMcqOption(
+                                    optionIndex = idx,
+                                    optionText = opt,
+                                    chosenIndex = existingAttempt?.selectedOption,
+                                    correctIndex = currentMcq.correctIndex,
+                                    onSelect = { viewModel.answerDailyMcq(currentMcq, idx) }
+                                )
                             }
 
-                            // Upgrade #9: Animated Crackers Celebration Banner on Correct Answer
-                            AnimatedVisibility(
-                                visible = state.showCelebrationBurst || (existingAttempt?.isCorrect == true),
-                                enter = fadeIn() + scaleIn()
-                            ) {
-                                Surface(
-                                    color = BankerEmerald.copy(alpha = 0.15f),
-                                    shape = RoundedCornerShape(10.dp),
-                                    border = BorderStroke(1.dp, BankerEmerald)
-                                ) {
-                                    Text(
-                                        text = "🎉🎊🥳 Spot On! Cracker Performance! 🏆✨",
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = BankerEmerald,
-                                        fontSize = 14.sp,
-                                        modifier = Modifier.fillMaxWidth().padding(10.dp),
-                                        textAlign = TextAlign.Center
-                                    )
-                                }
-                            }
+                            // Upgrade #9 + v0.6 Duolingo Green Pulse + Crackers Celebration
+                            DuolingoSuccessPulseBanner(
+                                visible = state.showCelebrationBurst || (existingAttempt?.isCorrect == true)
+                            )
 
                             if (state.mcqFeedback.isNotBlank()) {
                                 Text(state.mcqFeedback, fontSize = 13.sp, color = BankerNavy)
@@ -679,7 +674,7 @@ private fun TimerScreen(
             FilledTonalIconButton(onClick = { viewModel.adjustTimerMinutes(-1) }) {
                 Icon(Icons.Default.Remove, contentDescription = "Decrease 1 min")
             }
-            Text(
+            FinmaRollingDigits(
                 text = String.format("%02d:%02d", mins, secs),
                 fontSize = 48.sp,
                 fontWeight = FontWeight.ExtraBold,
@@ -1055,6 +1050,44 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
                             )
                         }
                     }
+                    HorizontalDivider()
+                    Text("Backup & Restore Study Data", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = BankerNavy)
+                    Text(
+                        "Future upgrades from v0.7+ automatically preserve all your quizzes, streaks, roadmap & mistake sheet. You can also copy or restore a JSON backup anytime:",
+                        fontSize = 11.sp,
+                        color = Color.Gray
+                    )
+                    val clipboardManager = LocalClipboardManager.current
+                    var restoreInput by remember { mutableStateOf("") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = {
+                            clipboardManager.setText(AnnotatedString(viewModel.exportStudyBackup()))
+                            Toast.makeText(context, "Full study backup copied to clipboard!", Toast.LENGTH_SHORT).show()
+                        }) {
+                            Text("Copy Backup JSON", fontSize = 12.sp)
+                        }
+                        Button(
+                            onClick = {
+                                val ok = viewModel.restoreStudyBackup(restoreInput)
+                                if (ok) {
+                                    restoreInput = ""
+                                    Toast.makeText(context, "Study data restored successfully!", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    Toast.makeText(context, "Paste a valid Banker backup JSON first.", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = BankerEmerald)
+                        ) {
+                            Text("Restore Backup", fontSize = 12.sp)
+                        }
+                    }
+                    OutlinedTextField(
+                        value = restoreInput,
+                        onValueChange = { restoreInput = it },
+                        label = { Text("Paste Backup JSON to Restore") },
+                        modifier = Modifier.fillMaxWidth(),
+                        maxLines = 3
+                    )
                     HorizontalDivider()
                     Text(
                         "${AppMetadata.APP_NAME} ${AppMetadata.VERSION} • Created by ${AppMetadata.CREATOR} (${AppMetadata.CREATION_DATE})",
