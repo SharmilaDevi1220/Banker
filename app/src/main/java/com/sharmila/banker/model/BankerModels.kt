@@ -152,5 +152,6 @@ data class UserProfile(
     val dailyQuoteNotificationEnabled: Boolean = true,
     val motivationHour: Int = 8,
     val motivationMinute: Int = 0,
-    val geminiApiKey: String = ""
+    val geminiApiKey: String = "",
+    val isDarkMode: Boolean = true
 )
