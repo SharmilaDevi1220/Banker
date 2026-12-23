@@ -16,6 +16,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import com.sharmila.banker.notifications.MotivationAlarmReceiver
 import com.sharmila.banker.notifications.StudyReminderWorker
 import com.sharmila.banker.service.FloatingTimerService
 import com.sharmila.banker.ui.BankerApp
@@ -25,6 +26,9 @@ import com.sharmila.banker.viewmodel.BankerViewModel
 class MainActivity : ComponentActivity() {
 
     private val viewModel: BankerViewModel by viewModels()
+
+    private var pendingFloatingSeconds: Long? = null
+    private var pendingFloatingCountdown: Boolean = true
 
     private val timerCompletedReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -43,6 +47,8 @@ class MainActivity : ComponentActivity() {
 
         requestNotificationPermissionIfNeeded()
         StudyReminderWorker.scheduleAll(this)
+        val profile = viewModel.uiState.value.profile
+        MotivationAlarmReceiver.scheduleDailyMotivation(this, profile.motivationHour, profile.motivationMinute)
 
         ContextCompat.registerReceiver(
             this,
@@ -63,6 +69,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        val pendingSec = pendingFloatingSeconds
+        if (pendingSec != null && Settings.canDrawOverlays(this)) {
+            pendingFloatingSeconds = null
+            startFloatingBubbleService(pendingSec, pendingFloatingCountdown)
+        }
+    }
+
     private fun requestNotificationPermissionIfNeeded() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
@@ -79,9 +94,11 @@ class MainActivity : ComponentActivity() {
 
     private fun launchFloatingOverlay(seconds: Long, isCountdown: Boolean) {
         if (!Settings.canDrawOverlays(this)) {
+            pendingFloatingSeconds = seconds
+            pendingFloatingCountdown = isCountdown
             Toast.makeText(
                 this,
-                "Enable 'Display over other apps' for Banker to use the floating bubble.",
+                "Toggle 'Allow display over other apps' for Banker, then press Back — the bubble will start automatically!",
                 Toast.LENGTH_LONG
             ).show()
             val intent = Intent(
@@ -91,7 +108,10 @@ class MainActivity : ComponentActivity() {
             startActivity(intent)
             return
         }
+        startFloatingBubbleService(seconds, isCountdown)
+    }
 
+    private fun startFloatingBubbleService(seconds: Long, isCountdown: Boolean) {
         val serviceIntent = Intent(this, FloatingTimerService::class.java).apply {
             putExtra(FloatingTimerService.EXTRA_INITIAL_SECONDS, seconds)
             putExtra(FloatingTimerService.EXTRA_IS_COUNTDOWN, isCountdown)
