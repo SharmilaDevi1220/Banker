@@ -28,7 +28,9 @@ import com.sharmila.banker.notifications.StudyReminderWorker
 import com.sharmila.banker.service.FloatingTimerService
 import com.sharmila.banker.ui.BankerApp
 import com.sharmila.banker.ui.theme.BankerTheme
+import com.sharmila.banker.update.AppUpdater
 import com.sharmila.banker.viewmodel.BankerViewModel
+import java.io.File
 
 class MainActivity : ComponentActivity() {
 
@@ -36,6 +38,7 @@ class MainActivity : ComponentActivity() {
 
     private var pendingFloatingSeconds: Long? = null
     private var pendingFloatingCountdown: Boolean = true
+    private var pendingInstallApk: File? = null
 
     private val timerCompletedReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -65,8 +68,7 @@ class MainActivity : ComponentActivity() {
         )
 
         setContent {
-            val uiState by viewModel.uiState.collectAsState()
-            val isDark = uiState.profile.isDarkMode
+            val isDark by viewModel.isDarkMode.collectAsState()
             SideEffect {
                 val barColor = if (isDark) OpalDarkPalette.bg else OpalLightPalette.bg
                 @Suppress("DEPRECATION")
@@ -83,6 +85,9 @@ class MainActivity : ComponentActivity() {
                     viewModel = viewModel,
                     onLaunchFloatingTimer = { seconds, isCountdown ->
                         launchFloatingOverlay(seconds, isCountdown)
+                    },
+                    onInstallDownloadedApk = { apkFile ->
+                        installUpdateApk(apkFile)
                     }
                 )
             }
@@ -96,6 +101,25 @@ class MainActivity : ComponentActivity() {
             pendingFloatingSeconds = null
             startFloatingBubbleService(pendingSec, pendingFloatingCountdown)
         }
+        val pendingApk = pendingInstallApk
+        if (pendingApk != null && pendingApk.exists() && AppUpdater.canInstallPackages(this)) {
+            pendingInstallApk = null
+            AppUpdater.launchApkInstaller(this, pendingApk)
+        }
+    }
+
+    private fun installUpdateApk(apkFile: File) {
+        if (!AppUpdater.canInstallPackages(this)) {
+            pendingInstallApk = apkFile
+            Toast.makeText(
+                this,
+                "Allow 'Install unknown apps' for Banker, then press Back to install automatically.",
+                Toast.LENGTH_LONG
+            ).show()
+            startActivity(AppUpdater.createInstallPermissionIntent(this))
+            return
+        }
+        AppUpdater.launchApkInstaller(this, apkFile)
     }
 
     private fun requestNotificationPermissionIfNeeded() {
