@@ -21,9 +21,9 @@ import androidx.core.app.NotificationCompat
 import com.sharmila.banker.MainActivity
 
 /**
- * Floating Circle Overlay (Module 5):
+ * Floating Circle Overlay (Module 5 + Upgrade #7):
  * Runs as a compact, draggable circle over 3rd-party apps (such as YouTube for video references)
- * with controls to Maximize/Return (↗), Pause/Resume (⏸/▶), and Complete (✓).
+ * with controls to Increase (+), Decrease (-), Maximize/Return (↗), Pause/Resume (⏸/▶), and Complete (✓).
  */
 class FloatingTimerService : Service() {
 
@@ -99,7 +99,7 @@ class FloatingTimerService : Service() {
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(24, 24, 24, 24)
+            setPadding(18, 18, 18, 18)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(Color.parseColor("#0F2A4A"))
@@ -107,20 +107,41 @@ class FloatingTimerService : Service() {
             }
         }
 
+        // Top row: -  TIME  +
+        val topRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+
+        val minusBtn = makeControlButton("−") {
+            currentSeconds = (currentSeconds - 60L).coerceAtLeast(0L)
+            updateTimeText()
+        }
+
         timeLabel = TextView(this).apply {
             setTextColor(Color.WHITE)
-            textSize = 15f
+            textSize = 14f
             gravity = Gravity.CENTER
+            setPadding(6, 0, 6, 0)
             text = formatTime(currentSeconds)
         }
 
+        val plusBtn = makeControlButton("+") {
+            currentSeconds += 60L
+            updateTimeText()
+        }
+
+        topRow.addView(minusBtn)
+        topRow.addView(timeLabel)
+        topRow.addView(plusBtn)
+
+        // Bottom row: ↗  ⏸/▶  ✓
         val controlsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(0, 8, 0, 0)
+            setPadding(0, 4, 0, 0)
         }
 
-        // Maximize / Return (↗)
         val maximizeBtn = makeControlButton("↗") {
             val returnIntent = Intent(this, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -128,13 +149,11 @@ class FloatingTimerService : Service() {
             startActivity(returnIntent)
         }
 
-        // Pause / Resume (⏸ / ▶)
         pauseResumeBtn = makeControlButton("⏸") {
             isRunning = !isRunning
             pauseResumeBtn.text = if (isRunning) "⏸" else "▶"
         }
 
-        // Complete (✓)
         val completeBtn = makeControlButton("✓") {
             sendBroadcast(Intent(ACTION_TIMER_COMPLETED).apply {
                 setPackage(packageName)
@@ -147,10 +166,10 @@ class FloatingTimerService : Service() {
         controlsRow.addView(pauseResumeBtn)
         controlsRow.addView(completeBtn)
 
-        container.addView(timeLabel)
+        container.addView(topRow)
         container.addView(controlsRow)
 
-        val sizePx = (118 * resources.displayMetrics.density).toInt()
+        val sizePx = (136 * resources.displayMetrics.density).toInt()
         val params = WindowManager.LayoutParams(
             sizePx,
             sizePx,
@@ -163,7 +182,6 @@ class FloatingTimerService : Service() {
             y = 260
         }
 
-        // Draggable touch handler
         var initX = 0
         var initY = 0
         var touchX = 0f
@@ -196,7 +214,7 @@ class FloatingTimerService : Service() {
             text = symbol
             setTextColor(Color.parseColor("#E2F8F0"))
             textSize = 15f
-            setPadding(12, 4, 12, 4)
+            setPadding(10, 4, 10, 4)
             setOnClickListener { onClick() }
         }
     }
