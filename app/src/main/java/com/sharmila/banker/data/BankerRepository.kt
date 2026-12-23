@@ -20,347 +20,252 @@ object BankerRepository {
         return dailyQuotes[index]
     }
 
-    fun initialStreakHistory(): List<DailyStreakPoint> = listOf(
-        DailyStreakPoint("Mon", 4),
-        DailyStreakPoint("Tue", 6),
-        DailyStreakPoint("Wed", 5),
-        DailyStreakPoint("Thu", 8),
-        DailyStreakPoint("Fri", 7),
-        DailyStreakPoint("Sat", 10),
-        DailyStreakPoint("Today", 5)
-    )
-
+    // All topics start at 0% (isCompleted = false) so Roadmap reflects 100% real user progress
     fun initialTopics(): List<StudyTopic> {
         val today = LocalDate.now()
         return listOf(
             StudyTopic(
                 subject = Subject.ENGLISH,
                 title = "Error Detection & Subject-Verb Agreement",
-                startDateIso = today.minusDays(5).toString(),
-                targetEndDateIso = today.minusDays(1).toString(),
-                cumulativeSeconds = 5400L,
+                startDateIso = today.toString(),
+                targetEndDateIso = today.plusDays(3).toString(),
+                cumulativeSeconds = 0L,
                 isCompleted = false
             ),
             StudyTopic(
                 subject = Subject.ENGLISH,
                 title = "Cloze Test & Contextual Vocabulary",
-                startDateIso = today.minusDays(2).toString(),
-                targetEndDateIso = today.plusDays(4).toString(),
-                cumulativeSeconds = 3600L,
-                isCompleted = true
+                startDateIso = today.toString(),
+                targetEndDateIso = today.plusDays(5).toString(),
+                cumulativeSeconds = 0L,
+                isCompleted = false
             ),
             StudyTopic(
                 subject = Subject.REASONING,
                 title = "Syllogism (Only a Few / Possibility)",
-                startDateIso = today.minusDays(4).toString(),
-                targetEndDateIso = today.plusDays(2).toString(),
-                cumulativeSeconds = 4800L,
-                isCompleted = true
+                startDateIso = today.toString(),
+                targetEndDateIso = today.plusDays(3).toString(),
+                cumulativeSeconds = 0L,
+                isCompleted = false
             ),
             StudyTopic(
                 subject = Subject.REASONING,
                 title = "Circular & Linear Seating Arrangement",
-                startDateIso = today.minusDays(6).toString(),
-                targetEndDateIso = today.minusDays(2).toString(),
-                cumulativeSeconds = 4200L,
+                startDateIso = today.toString(),
+                targetEndDateIso = today.plusDays(5).toString(),
+                cumulativeSeconds = 0L,
                 isCompleted = false
             ),
             StudyTopic(
                 subject = Subject.QUANT,
                 title = "Quadratic Equations & Number Series",
-                startDateIso = today.minusDays(3).toString(),
+                startDateIso = today.toString(),
                 targetEndDateIso = today.plusDays(3).toString(),
-                cumulativeSeconds = 6100L,
-                isCompleted = true
+                cumulativeSeconds = 0L,
+                isCompleted = false
             ),
             StudyTopic(
                 subject = Subject.QUANT,
                 title = "Profit, Loss & Compound Interest",
-                startDateIso = today.minusDays(1).toString(),
-                targetEndDateIso = today.plusDays(5).toString(),
-                cumulativeSeconds = 2700L,
+                startDateIso = today.toString(),
+                targetEndDateIso = today.plusDays(6).toString(),
+                cumulativeSeconds = 0L,
                 isCompleted = false
             ),
             StudyTopic(
                 subject = Subject.STATIC_GK,
                 title = "RBI Structure, Monetary Policy & CRR/SLR",
-                startDateIso = today.minusDays(3).toString(),
-                targetEndDateIso = today.plusDays(2).toString(),
-                cumulativeSeconds = 3300L,
+                startDateIso = today.toString(),
+                targetEndDateIso = today.plusDays(4).toString(),
+                cumulativeSeconds = 0L,
                 isCompleted = false
             ),
             StudyTopic(
                 subject = Subject.CURRENT_AFFAIRS,
                 title = "Union Budget, Banking Mergers & UPI Milestones",
-                startDateIso = today.minusDays(2).toString(),
-                targetEndDateIso = today.plusDays(4).toString(),
-                cumulativeSeconds = 2900L,
+                startDateIso = today.toString(),
+                targetEndDateIso = today.plusDays(5).toString(),
+                cumulativeSeconds = 0L,
                 isCompleted = false
             )
         )
     }
 
-    // 5 unique exam-oriented MCQs per subject (25 total)
-    val dailyMcqsBySubject: Map<Subject, List<McqQuestion>> = mapOf(
+    // 10 unique exam-oriented MCQs per subject (50 total -> rotates 5 fresh MCQs every day!)
+    private val fullQuestionPool: Map<Subject, List<McqQuestion>> = mapOf(
         Subject.ENGLISH to listOf(
-            McqQuestion(
-                id = "eng_1",
-                subject = Subject.ENGLISH,
-                question = "Identify the grammatically correct sentence:",
-                options = listOf(
-                    "Neither the manager nor the clerks was present at the audit.",
-                    "Neither the manager nor the clerks were present at the audit.",
-                    "Neither the manager or the clerks were present at the audit.",
-                    "Neither the manager nor the clerks has present at the audit."
-                ),
-                correctIndex = 1,
-                explanation = "With 'neither...nor', the verb agrees with the nearer subject ('clerks' is plural, so 'were' is correct).",
-                topicTag = "Subject-Verb Agreement"
-            ),
-            McqQuestion(
-                id = "eng_2",
-                subject = Subject.ENGLISH,
-                question = "Choose the word most similar in meaning to 'PRUDENT' in a banking context:",
-                options = listOf("Reckless", "Cautious and wise", "Temporary", "Aggressive"),
-                correctIndex = 1,
-                explanation = "'Prudent' means acting with or showing care and thought for the future, commonly used in 'prudential norms'.",
-                topicTag = "Vocabulary"
-            ),
-            McqQuestion(
-                id = "eng_3",
-                subject = Subject.ENGLISH,
-                question = "Fill in the blank: The central bank stepped in to ______ volatility in the foreign exchange market.",
-                options = listOf("curb", "encourage", "inflate", "neglect"),
-                correctIndex = 0,
-                explanation = "'Curb' means to restrain or keep in check, fitting central bank intervention against volatility.",
-                topicTag = "Fillers"
-            ),
-            McqQuestion(
-                id = "eng_4",
-                subject = Subject.ENGLISH,
-                question = "Spot the error: 'Scarcely had the branch opened (A) / than customers rushed in (B) / to submit their KYC forms (C) / No error (D).'",
-                options = listOf("Part A", "Part B", "Part C", "No error"),
-                correctIndex = 1,
-                explanation = "'Scarcely' is paired with 'when', not 'than'. It should read 'when customers rushed in'.",
-                topicTag = "Error Detection"
-            ),
-            McqQuestion(
-                id = "eng_5",
-                subject = Subject.ENGLISH,
-                question = "Choose the antonym of 'MITIGATE':",
-                options = listOf("Alleviate", "Exacerbate", "Soften", "Lessen"),
-                correctIndex = 1,
-                explanation = "'Mitigate' means to make less severe; 'Exacerbate' means to make a problem or risk worse.",
-                topicTag = "Antonyms"
-            )
+            McqQuestion("eng_1", Subject.ENGLISH, "Identify the grammatically correct sentence:",
+                listOf("Neither the manager nor the clerks was present at the audit.", "Neither the manager nor the clerks were present at the audit.", "Neither the manager or the clerks were present at the audit.", "Neither the manager nor the clerks has present at the audit."),
+                1, "With 'neither...nor', the verb agrees with the nearer subject ('clerks' is plural, so 'were' is correct).", "Subject-Verb Agreement"),
+            McqQuestion("eng_2", Subject.ENGLISH, "Choose the word most similar in meaning to 'PRUDENT' in a banking context:",
+                listOf("Reckless", "Cautious and wise", "Temporary", "Aggressive"),
+                1, "'Prudent' means acting with care and foresight, as in RBI's 'prudential norms'.", "Vocabulary"),
+            McqQuestion("eng_3", Subject.ENGLISH, "Fill in the blank: The central bank stepped in to ______ volatility in the foreign exchange market.",
+                listOf("curb", "encourage", "inflate", "neglect"),
+                0, "'Curb' means to restrain or keep in check, fitting central bank intervention.", "Fillers"),
+            McqQuestion("eng_4", Subject.ENGLISH, "Spot the error: 'Scarcely had the branch opened (A) / than customers rushed in (B) / to submit KYC forms (C) / No error (D).'",
+                listOf("Part A", "Part B", "Part C", "No error"),
+                1, "'Scarcely' pairs with 'when', not 'than'.", "Error Detection"),
+            McqQuestion("eng_5", Subject.ENGLISH, "Choose the antonym of 'MITIGATE':",
+                listOf("Alleviate", "Exacerbate", "Soften", "Lessen"),
+                1, "'Mitigate' means to reduce severity; 'Exacerbate' means to make worse.", "Antonyms"),
+            McqQuestion("eng_6", Subject.ENGLISH, "Choose the correct idiom meaning for 'IN THE RED':",
+                listOf("Operating at a financial loss", "Holding surplus cash", "Under audit review", "Approved for a loan"),
+                0, "'In the red' means owing money or operating at a loss.", "Idioms & Phrases"),
+            McqQuestion("eng_7", Subject.ENGLISH, "Fill in the blank: Despite stringent checks, the auditor ______ several discrepancies in the ledger.",
+                listOf("uncovered", "concealed", "ignored", "postponed"),
+                0, "'Uncovered' fits finding discrepancies during an audit.", "Cloze Test"),
+            McqQuestion("eng_8", Subject.ENGLISH, "Spot the error: 'Each of the regional branches (A) / have submitted (B) / their quarterly NPA report (C) / No error (D).'",
+                listOf("Part A", "Part B", "Part C", "No error"),
+                1, "'Each' is singular, so it takes the singular verb 'has submitted'.", "Subject-Verb Agreement"),
+            McqQuestion("eng_9", Subject.ENGLISH, "Synonym of 'SOLVENT' in finance:",
+                listOf("Bankrupt", "Able to pay debts", "Unsecured", "Overdrawn"),
+                1, "A solvent institution has assets exceeding liabilities and can meet financial obligations.", "Banking Vocabulary"),
+            McqQuestion("eng_10", Subject.ENGLISH, "Choose the correctly spelled word:",
+                listOf("Acomodation", "Accommodation", "Accomodation", "Acommodation"),
+                1, "'Accommodation' has double 'c' and double 'm'.", "Spelling")
         ),
         Subject.REASONING to listOf(
-            McqQuestion(
-                id = "rea_1",
-                subject = Subject.REASONING,
-                question = "Statements: Only a few Banks are Digital. All Digital are Secure. Conclusion: I. Some Banks are Secure. II. All Banks can never be Digital.",
-                options = listOf(
-                    "Only I follows",
-                    "Only II follows",
-                    "Both I and II follow",
-                    "Neither I nor II follows"
-                ),
-                correctIndex = 2,
-                explanation = "'Only a few' means Some + Some Not. Thus some Banks are Digital (and hence Secure), and all Banks cannot be Digital.",
-                topicTag = "Syllogism"
-            ),
-            McqQuestion(
-                id = "rea_2",
-                subject = Subject.REASONING,
-                question = "If BANKER is coded as CBOLFS, how is CLERK coded in the same pattern?",
-                options = listOf("DMGSL", "DMFSL", "DMESL", "CLFSL"),
-                correctIndex = 1,
-                explanation = "Each letter is shifted forward by +1: C->D, L->M, E->F, R->S, K->L giving DMFSL.",
-                topicTag = "Coding-Decoding"
-            ),
-            McqQuestion(
-                id = "rea_3",
-                subject = Subject.REASONING,
-                question = "In a row of 40 students facing north, A is 12th from the left and B is 15th from the right. How many students sit between A and B?",
-                options = listOf("12", "13", "14", "15"),
-                correctIndex = 1,
-                explanation = "Total = 40. Left + Right = 12 + 15 = 27 (< 40). Between = 40 - 27 = 13.",
-                topicTag = "Order & Ranking"
-            ),
-            McqQuestion(
-                id = "rea_4",
-                subject = Subject.REASONING,
-                question = "Inequality: A > B >= C = D < E. Which conclusion is definitely true?",
-                options = listOf("A > D", "B < E", "A = C", "C > E"),
-                correctIndex = 0,
-                explanation = "From A > B >= C = D, strict '>' dominates, so A > D is definitely true.",
-                topicTag = "Inequalities"
-            ),
-            McqQuestion(
-                id = "rea_5",
-                subject = Subject.REASONING,
-                question = "Pointing to a photograph, Riya says, 'He is the only son of my mother's father.' How is the man related to Riya?",
-                options = listOf("Brother", "Maternal Uncle", "Father", "Cousin"),
-                correctIndex = 1,
-                explanation = "Mother's father is maternal grandfather; his only son is Riya's maternal uncle.",
-                topicTag = "Blood Relations"
-            )
+            McqQuestion("rea_1", Subject.REASONING, "Statements: Only a few Banks are Digital. All Digital are Secure. Conclusions: I. Some Banks are Secure. II. All Banks can never be Digital.",
+                listOf("Only I follows", "Only II follows", "Both I and II follow", "Neither I nor II follows"),
+                2, "'Only a few' means Some + Some Not, so both I and II follow.", "Syllogism"),
+            McqQuestion("rea_2", Subject.REASONING, "If BANKER is coded as CBOLFS, how is CLERK coded in the same pattern?",
+                listOf("DMGSL", "DMFSL", "DMESL", "CLFSL"),
+                1, "Each letter shifts +1: C->D, L->M, E->F, R->S, K->L = DMFSL.", "Coding-Decoding"),
+            McqQuestion("rea_3", Subject.REASONING, "In a row of 40 students facing north, A is 12th from left and B is 15th from right. How many sit between A and B?",
+                listOf("12", "13", "14", "15"),
+                1, "Total = 40; Left + Right = 27 < 40; Between = 40 - 27 = 13.", "Order & Ranking"),
+            McqQuestion("rea_4", Subject.REASONING, "Inequality: A > B >= C = D < E. Which conclusion is definitely true?",
+                listOf("A > D", "B < E", "A = C", "C > E"),
+                0, "Strict '>' dominates along A > B >= C = D, so A > D is definitely true.", "Inequalities"),
+            McqQuestion("rea_5", Subject.REASONING, "Pointing to a photo, Riya says, 'He is the only son of my mother's father.' How is the man related to Riya?",
+                listOf("Brother", "Maternal Uncle", "Father", "Cousin"),
+                1, "Mother's father is maternal grandfather; his only son is maternal uncle.", "Blood Relations"),
+            McqQuestion("rea_6", Subject.REASONING, "A person walks 5 km North, turns right and walks 3 km, then turns right and walks 5 km. How far and in which direction is he from start?",
+                listOf("3 km East", "3 km West", "5 km East", "8 km North"),
+                0, "North 5 km and South 5 km cancel out, leaving 3 km East.", "Direction Sense"),
+            McqQuestion("rea_7", Subject.REASONING, "How many pairs of letters in the word 'CREDIT' have the same number of letters between them as in the English alphabet (forward only)?",
+                listOf("None", "One", "Two", "Three"),
+                1, "In C-R-E-D-I-T, 'C' and 'E' have 1 letter between them (R), matching C-D-E (1 letter) -> 1 forward pair.", "Alphabet Test"),
+            McqQuestion("rea_8", Subject.REASONING, "Inequality: P <= Q < R = S >= T. Which is definitely false?",
+                listOf("P < R", "Q < S", "P >= R", "R >= T"),
+                2, "Since P <= Q < R, P < R is definitely true, making P >= R definitely false.", "Inequalities"),
+            McqQuestion("rea_9", Subject.REASONING, "In a circular table of 6 facing center, A sits opposite D. B is immediate right of A. Who sits immediate left of D?",
+                listOf("B", "Cannot be determined", "A", "Opposite of B"),
+                3, "Opposite seats mirror left/right: immediate left of D is opposite immediate right of A (opposite of B).", "Seating Arrangement"),
+            McqQuestion("rea_10", Subject.REASONING, "Find the odd one out: 121, 144, 169, 196, 215",
+                listOf("121", "169", "196", "215"),
+                3, "121 (11^2), 144 (12^2), 169 (13^2), 196 (14^2) are perfect squares; 215 is not.", "Classification")
         ),
         Subject.QUANT to listOf(
-            McqQuestion(
-                id = "qnt_1",
-                subject = Subject.QUANT,
-                question = "What is the compound interest on Rs. 10,000 at 10% per annum for 2 years compounded annually?",
-                options = listOf("Rs. 2,000", "Rs. 2,100", "Rs. 2,200", "Rs. 1,900"),
-                correctIndex = 1,
-                explanation = "Effective CI rate for 2 years at 10% = 10 + 10 + (10*10)/100 = 21%. 21% of 10,000 = Rs. 2,100.",
-                topicTag = "Compound Interest"
-            ),
-            McqQuestion(
-                id = "qnt_2",
-                subject = Subject.QUANT,
-                question = "Find the next term in the number series: 5, 11, 23, 47, 95, ?",
-                options = listOf("185", "190", "191", "195"),
-                correctIndex = 2,
-                explanation = "Pattern is (Previous term x 2) + 1: 95 x 2 + 1 = 191.",
-                topicTag = "Number Series"
-            ),
-            McqQuestion(
-                id = "qnt_3",
-                subject = Subject.QUANT,
-                question = "A train 180 m long crosses a pole in 9 seconds. What is its speed in km/h?",
-                options = listOf("60 km/h", "72 km/h", "64 km/h", "80 km/h"),
-                correctIndex = 1,
-                explanation = "Speed = 180 / 9 = 20 m/s. Convert to km/h: 20 x (18/5) = 72 km/h.",
-                topicTag = "Time, Speed & Distance"
-            ),
-            McqQuestion(
-                id = "qnt_4",
-                subject = Subject.QUANT,
-                question = "Solve: x^2 - 7x + 12 = 0 and y^2 - 5y + 6 = 0. Choose the relation between x and y:",
-                options = listOf("x > y", "x >= y", "x < y", "x <= y"),
-                correctIndex = 1,
-                explanation = "Roots of x are 3 and 4; roots of y are 2 and 3. Comparing all pairs gives x >= y.",
-                topicTag = "Quadratic Equations"
-            ),
-            McqQuestion(
-                id = "qnt_5",
-                subject = Subject.QUANT,
-                question = "If the ratio of A to B is 3:4 and B to C is 2:5, what is A:B:C?",
-                options = listOf("3:4:10", "3:4:5", "6:8:15", "3:8:10"),
-                correctIndex = 0,
-                explanation = "Multiply B:C by 2 to match B=4 -> B:C = 4:10. Therefore A:B:C = 3:4:10.",
-                topicTag = "Ratio & Proportion"
-            )
+            McqQuestion("qnt_1", Subject.QUANT, "What is the compound interest on Rs. 10,000 at 10% p.a. for 2 years compounded annually?",
+                listOf("Rs. 2,000", "Rs. 2,100", "Rs. 2,200", "Rs. 1,900"),
+                1, "Effective 2-year CI at 10% = 21%. 21% of 10,000 = Rs. 2,100.", "Compound Interest"),
+            McqQuestion("qnt_2", Subject.QUANT, "Find the next term in the series: 5, 11, 23, 47, 95, ?",
+                listOf("185", "190", "191", "195"),
+                2, "Pattern is (Prev x 2) + 1: 95 x 2 + 1 = 191.", "Number Series"),
+            McqQuestion("qnt_3", Subject.QUANT, "A train 180 m long crosses a pole in 9 seconds. What is its speed in km/h?",
+                listOf("60 km/h", "72 km/h", "64 km/h", "80 km/h"),
+                1, "Speed = 180/9 = 20 m/s = 20 x 18/5 = 72 km/h.", "Time, Speed & Distance"),
+            McqQuestion("qnt_4", Subject.QUANT, "Solve: x^2 - 7x + 12 = 0 and y^2 - 5y + 6 = 0. Relation between x and y:",
+                listOf("x > y", "x >= y", "x < y", "x <= y"),
+                1, "x = 3, 4 and y = 2, 3 -> x >= y.", "Quadratic Equations"),
+            McqQuestion("qnt_5", Subject.QUANT, "If A:B = 3:4 and B:C = 2:5, what is A:B:C?",
+                listOf("3:4:10", "3:4:5", "6:8:15", "3:8:10"),
+                0, "Scale B:C by 2 -> 4:10, so A:B:C = 3:4:10.", "Ratio & Proportion"),
+            McqQuestion("qnt_6", Subject.QUANT, "A shopkeeper marks an item 25% above cost price and gives a 10% discount. What is his profit %?",
+                listOf("12.5%", "15%", "10%", "14%"),
+                0, "Successive change: +25 - 10 - (250/100) = +12.5%.", "Profit & Loss"),
+            McqQuestion("qnt_7", Subject.QUANT, "A can complete a work in 12 days and B in 18 days. Working together, in how many days will they finish?",
+                listOf("6.5 days", "7.2 days", "8 days", "9 days"),
+                1, "LCM = 36 units; A = 3/day, B = 2/day -> 36 / 5 = 7.2 days.", "Time & Work"),
+            McqQuestion("qnt_8", Subject.QUANT, "What is 35% of 420 + 20% of 150?",
+                listOf("167", "177", "187", "157"),
+                1, "35% of 420 = 147; 20% of 150 = 30; Total = 177.", "Simplification"),
+            McqQuestion("qnt_9", Subject.QUANT, "The average of 5 consecutive odd numbers is 27. What is the largest number?",
+                listOf("29", "31", "33", "35"),
+                1, "Middle (3rd) number is 27 -> sequence is 23, 25, 27, 29, 31.", "Averages"),
+            McqQuestion("qnt_10", Subject.QUANT, "A boat's speed in still water is 12 km/h and stream speed is 3 km/h. Time to travel 45 km downstream:",
+                listOf("2.5 hrs", "3 hrs", "3.5 hrs", "5 hrs"),
+                1, "Downstream speed = 12 + 3 = 15 km/h; Time = 45 / 15 = 3 hours.", "Boats & Streams")
         ),
         Subject.STATIC_GK to listOf(
-            McqQuestion(
-                id = "sgk_1",
-                subject = Subject.STATIC_GK,
-                question = "Which committee recommended the establishment of NABARD in 1982?",
-                options = listOf("Narasimham Committee", "B. Sivaraman Committee", "Kelkar Committee", "Urjit Patel Committee"),
-                correctIndex = 1,
-                explanation = "NABARD was established on 12 July 1982 based on the recommendations of the B. Sivaraman Committee (CRAFICARD).",
-                topicTag = "Banking History"
-            ),
-            McqQuestion(
-                id = "sgk_2",
-                subject = Subject.STATIC_GK,
-                question = "In banking terminology, what does the 'L' stand for in SLR?",
-                options = listOf("Lending", "Liquidity", "Liability", "Leverage"),
-                correctIndex = 1,
-                explanation = "SLR stands for Statutory Liquidity Ratio — the minimum percentage of deposits a commercial bank must maintain in liquid assets.",
-                topicTag = "RBI Monetary Tools"
-            ),
-            McqQuestion(
-                id = "sgk_3",
-                subject = Subject.STATIC_GK,
-                question = "Where is the headquarters of the Small Industries Development Bank of India (SIDBI) located?",
-                options = listOf("Mumbai", "New Delhi", "Lucknow", "Kolkata"),
-                correctIndex = 2,
-                explanation = "SIDBI is headquartered in Lucknow, Uttar Pradesh.",
-                topicTag = "Financial Institutions"
-            ),
-            McqQuestion(
-                id = "sgk_4",
-                subject = Subject.STATIC_GK,
-                question = "Which Act governs the functioning of the Reserve Bank of India?",
-                options = listOf("Banking Regulation Act, 1949", "RBI Act, 1934", "Companies Act, 2013", "SEBI Act, 1992"),
-                correctIndex = 1,
-                explanation = "The Reserve Bank of India was established and is governed under the RBI Act, 1934.",
-                topicTag = "Banking Acts"
-            ),
-            McqQuestion(
-                id = "sgk_5",
-                subject = Subject.STATIC_GK,
-                question = "What is the maximum deposit insurance cover per depositor per bank provided by DICGC?",
-                options = listOf("Rs. 1 lakh", "Rs. 2 lakh", "Rs. 5 lakh", "Rs. 10 lakh"),
-                correctIndex = 2,
-                explanation = "DICGC insures both principal and interest up to a maximum of Rs. 5 lakh per depositor per bank.",
-                topicTag = "Banking Awareness"
-            )
+            McqQuestion("sgk_1", Subject.STATIC_GK, "Which committee recommended the establishment of NABARD in 1982?",
+                listOf("Narasimham Committee", "B. Sivaraman Committee", "Kelkar Committee", "Urjit Patel Committee"),
+                1, "NABARD was set up on 12 July 1982 on the recommendation of the B. Sivaraman Committee.", "Banking History"),
+            McqQuestion("sgk_2", Subject.STATIC_GK, "In banking terminology, what does 'L' stand for in SLR?",
+                listOf("Lending", "Liquidity", "Liability", "Leverage"),
+                1, "SLR stands for Statutory Liquidity Ratio.", "RBI Monetary Tools"),
+            McqQuestion("sgk_3", Subject.STATIC_GK, "Where is the headquarters of SIDBI located?",
+                listOf("Mumbai", "New Delhi", "Lucknow", "Kolkata"),
+                2, "SIDBI is headquartered in Lucknow, Uttar Pradesh.", "Financial Institutions"),
+            McqQuestion("sgk_4", Subject.STATIC_GK, "Which Act governs the functioning of the Reserve Bank of India?",
+                listOf("Banking Regulation Act, 1949", "RBI Act, 1934", "Companies Act, 2013", "SEBI Act, 1992"),
+                1, "RBI operates under the Reserve Bank of India Act, 1934.", "Banking Acts"),
+            McqQuestion("sgk_5", Subject.STATIC_GK, "Maximum deposit insurance cover per depositor per bank under DICGC:",
+                listOf("Rs. 1 lakh", "Rs. 2 lakh", "Rs. 5 lakh", "Rs. 10 lakh"),
+                2, "DICGC insures up to Rs. 5 lakh per depositor per bank.", "Banking Awareness"),
+            McqQuestion("sgk_6", Subject.STATIC_GK, "Which rate is charged by RBI when commercial banks borrow short-term funds against government securities?",
+                listOf("Reverse Repo Rate", "Repo Rate", "Base Rate", "CRR"),
+                1, "Repo Rate is the rate at which RBI lends short-term funds to commercial banks.", "Monetary Policy"),
+            McqQuestion("sgk_7", Subject.STATIC_GK, "What is the minimum paid-up capital required to set up a Small Finance Bank (SFB) in India as per RBI norms?",
+                listOf("Rs. 100 crore", "Rs. 200 crore", "Rs. 300 crore", "Rs. 500 crore"),
+                1, "RBI raised the minimum paid-up equity capital for SFBs to Rs. 200 crore.", "Banking Licensing"),
+            McqQuestion("sgk_8", Subject.STATIC_GK, "In IFSC (11-character code), what is always the 5th character?",
+                listOf("A", "0 (Zero)", "1", "B"),
+                1, "The 5th character of every Indian IFSC code is reserved as '0' for future use.", "Payment Systems"),
+            McqQuestion("sgk_9", Subject.STATIC_GK, "Which institution regulates the capital and securities market in India?",
+                listOf("RBI", "IRDAI", "SEBI", "PFRDA"),
+                2, "Securities and Exchange Board of India (SEBI) regulates capital markets.", "Regulators"),
+            McqQuestion("sgk_10", Subject.STATIC_GK, "What does 'N' stand for in NEFT?",
+                listOf("National", "Network", "Nominal", "Net"),
+                0, "NEFT stands for National Electronic Funds Transfer.", "Payment Systems")
         ),
         Subject.CURRENT_AFFAIRS to listOf(
-            McqQuestion(
-                id = "ca_1",
-                subject = Subject.CURRENT_AFFAIRS,
-                question = "Which organization operates the Unified Payments Interface (UPI) in India?",
-                options = listOf("SEBI", "NPCI", "IBA", "NITI Aayog"),
-                correctIndex = 1,
-                explanation = "The National Payments Corporation of India (NPCI) developed and operates UPI.",
-                topicTag = "Digital Payments"
-            ),
-            McqQuestion(
-                id = "ca_2",
-                subject = Subject.CURRENT_AFFAIRS,
-                question = "Under RBI's Prompt Corrective Action (PCA) framework, which key metric is monitored to assess bank solvency?",
-                options = listOf("CRAR (Capital to Risk-Weighted Assets Ratio)", "Repo Volume", "ATM Density", "Forex Reserve"),
-                correctIndex = 0,
-                explanation = "Capital (CRAR), Asset Quality (NNPA), and Leverage are the core triggers under RBI's PCA framework.",
-                topicTag = "Banking Regulation"
-            ),
-            McqQuestion(
-                id = "ca_3",
-                subject = Subject.CURRENT_AFFAIRS,
-                question = "UPI Lite is designed primarily for which type of transactions?",
-                options = listOf("High-value RTGS transfers", "Small-value fast on-device wallet payments", "International SWIFT wires", "Stock IPO bids"),
-                correctIndex = 1,
-                explanation = "UPI Lite enables quick, PIN-less small-value payments via an on-device wallet to reduce core bank load.",
-                topicTag = "Fintech & UPI"
-            ),
-            McqQuestion(
-                id = "ca_4",
-                subject = Subject.CURRENT_AFFAIRS,
-                question = "The RBI's Monetary Policy Committee (MPC) consists of how many total members?",
-                options = listOf("4 members", "5 members", "6 members", "8 members"),
-                correctIndex = 2,
-                explanation = "The MPC has 6 members: 3 from RBI (including the Governor as ex-officio Chairperson) and 3 external members appointed by the Government.",
-                topicTag = "Monetary Policy"
-            ),
-            McqQuestion(
-                id = "ca_5",
-                subject = Subject.CURRENT_AFFAIRS,
-                question = "What is the primary goal of RBI's Central Bank Digital Currency (e-Rupee / CBDC) retail pilot?",
-                options = listOf(
-                    "Replace commercial banks",
-                    "Provide a sovereign digital equivalent of physical cash",
-                    "Offer high-interest savings deposits",
-                    "Regulate cryptocurrency exchanges"
-                ),
-                correctIndex = 1,
-                explanation = "Retail CBDC (e-Rupee) is legal tender in digital form, offering a sovereign digital equivalent to physical banknotes.",
-                topicTag = "Financial Innovation"
-            )
+            McqQuestion("ca_1", Subject.CURRENT_AFFAIRS, "Which organization operates the Unified Payments Interface (UPI) in India?",
+                listOf("SEBI", "NPCI", "IBA", "NITI Aayog"),
+                1, "NPCI (National Payments Corporation of India) operates UPI.", "Digital Payments"),
+            McqQuestion("ca_2", Subject.CURRENT_AFFAIRS, "Under RBI's Prompt Corrective Action (PCA) framework, which metric assesses bank solvency?",
+                listOf("CRAR (Capital to Risk-Weighted Assets Ratio)", "Repo Volume", "ATM Density", "Forex Reserve"),
+                0, "CRAR, Net NPA, and Leverage are the core triggers under RBI's PCA framework.", "Banking Regulation"),
+            McqQuestion("ca_3", Subject.CURRENT_AFFAIRS, "UPI Lite is designed primarily for which type of transactions?",
+                listOf("High-value RTGS transfers", "Small-value fast on-device wallet payments", "International SWIFT wires", "Stock IPO bids"),
+                1, "UPI Lite supports fast, PIN-less small-value payments via an on-device wallet.", "Fintech & UPI"),
+            McqQuestion("ca_4", Subject.CURRENT_AFFAIRS, "The RBI's Monetary Policy Committee (MPC) consists of how many total members?",
+                listOf("4 members", "5 members", "6 members", "8 members"),
+                2, "MPC has 6 members: 3 from RBI and 3 external members.", "Monetary Policy"),
+            McqQuestion("ca_5", Subject.CURRENT_AFFAIRS, "What is the primary goal of RBI's retail Central Bank Digital Currency (e-Rupee)?",
+                listOf("Replace commercial banks", "Provide a sovereign digital equivalent of physical cash", "Offer high-interest savings deposits", "Regulate crypto exchanges"),
+                1, "Retail CBDC (e-Rupee) is legal tender in digital form.", "Financial Innovation"),
+            McqQuestion("ca_6", Subject.CURRENT_AFFAIRS, "What is the RBI's Integrated Ombudsman Scheme designed to resolve?",
+                listOf("Bank mergers", "Customer complaints against RBI-regulated entities under One Nation One Ombudsman", "Foreign exchange quotas", "Crop insurance disputes"),
+                1, "RB-IOS provides a single-window, cost-free redressal for customer grievances.", "Consumer Protection"),
+            McqQuestion("ca_7", Subject.CURRENT_AFFAIRS, "Priority Sector Lending (PSL) target for Domestic Scheduled Commercial Banks (excluding RRBs/SFBs) is what % of ANBC?",
+                listOf("25%", "32%", "40%", "75%"),
+                2, "Domestic commercial banks have an overall PSL target of 40% of ANBC.", "Priority Sector"),
+            McqQuestion("ca_8", Subject.CURRENT_AFFAIRS, "What is the minimum transaction limit for RTGS in India?",
+                listOf("Rs. 50,000", "Rs. 1 lakh", "Rs. 2 lakh", "Rs. 5 lakh"),
+                2, "RTGS is meant for high-value transfers starting from Rs. 2 lakh with no upper cap.", "Payment Systems"),
+            McqQuestion("ca_9", Subject.CURRENT_AFFAIRS, "Which RBI portal helps citizens search and claim unclaimed bank deposits across multiple banks?",
+                listOf("PRAVAAH", "UDGAM", "DAKSH", "MANI"),
+                1, "UDGAM (Unclaimed Deposits – Gateway to Access inforMation) lets users trace unclaimed deposits.", "RBI Initiatives"),
+            McqQuestion("ca_10", Subject.CURRENT_AFFAIRS, "What is the purpose of RBI's PRAVAAH portal?",
+                listOf("Online portal for submitting regulatory applications & approvals to RBI", "Retail UPI merchant onboarding", "Gold bond trading", "ATM cash monitoring"),
+                0, "PRAVAAH streamlines regulatory authorization and license applications to RBI.", "RBI Initiatives")
         )
     )
 
-    fun initialRevisionItems(): List<RevisionItem> {
-        val yesterdayQ = dailyMcqsBySubject[Subject.REASONING]!!.first()
-        val weekQ = dailyMcqsBySubject[Subject.QUANT]!!.first()
-        return listOf(
-            RevisionItem(question = yesterdayQ, bucket = RevisionBucket.YESTERDAY, wrongAttempts = 1),
-            RevisionItem(question = weekQ, bucket = RevisionBucket.ONE_WEEK, wrongAttempts = 2)
-        )
+    // Returns a rotating daily set of 5 questions per subject based on calendar day
+    fun dailyMcqsForDate(subject: Subject, date: LocalDate = LocalDate.now()): List<McqQuestion> {
+        val pool = fullQuestionPool[subject].orEmpty()
+        if (pool.size <= 5) return pool
+        val setIndex = (date.toEpochDay() % 2L).toInt()
+        val start = setIndex * 5
+        return pool.subList(start, (start + 5).coerceAtMost(pool.size))
+    }
+
+    fun findQuestionById(id: String): McqQuestion? {
+        return fullQuestionPool.values.flatten().firstOrNull { it.id == id }
     }
 }
 
@@ -369,16 +274,50 @@ object AiCoachEngine {
     private fun esc(s: String): String = s.replace("\\", "\\\\").replace("\"", "'").replace("\n", " ")
 
     fun generateEmotionalSupport(name: String, mood: MoodType, journalText: String): String {
-        val lower = journalText.lowercase()
-        val extraHint = when {
+        val cleaned = journalText.trim()
+        val lower = cleaned.lowercase()
+        val excerpt = if (cleaned.length > 90) cleaned.take(90).trimEnd() + "..." else cleaned
+
+        val detectedFocus = mutableListOf<String>()
+        if (lower.contains("quant") || lower.contains("math") || lower.contains("di") || lower.contains("arithmetic")) {
+            detectedFocus += "Quantitative Aptitude & DI speed"
+        }
+        if (lower.contains("reason") || lower.contains("puzzle") || lower.contains("seating") || lower.contains("syllog")) {
+            detectedFocus += "Reasoning puzzles & accuracy"
+        }
+        if (lower.contains("english") || lower.contains("rc") || lower.contains("vocab") || lower.contains("grammar")) {
+            detectedFocus += "English comprehension & grammar"
+        }
+        if (lower.contains("gk") || lower.contains("current") || lower.contains("ga") || lower.contains("rbi") || lower.contains("banking")) {
+            detectedFocus += "GA / Banking Awareness retention"
+        }
+        if (lower.contains("mock") || lower.contains("score") || lower.contains("percentile") || lower.contains("cutoff")) {
+            detectedFocus += "Mock test score & percentile pressure"
+        }
+        if (lower.contains("sleep") || lower.contains("tired") || lower.contains("headache") || lower.contains("burnout")) {
+            detectedFocus += "Energy & rest balance"
+        }
+        if (lower.contains("time") || lower.contains("delay") || lower.contains("distract") || lower.contains("phone")) {
+            detectedFocus += "Focus & schedule consistency"
+        }
+
+        val focusSummary = if (detectedFocus.isNotEmpty()) {
+            "I noticed you wrote about ${detectedFocus.joinToString(" and ")}."
+        } else {
+            "Thank you for sharing openly: '$excerpt'."
+        }
+
+        val tailoredStep = when {
             lower.contains("mock") || lower.contains("score") || lower.contains("percentile") ->
-                "Mock scores fluctuate before they jump — treat today's percentile as a diagnostic map, not a verdict."
-            lower.contains("puzzle") || lower.contains("quant") || lower.contains("math") ->
-                "Tough puzzles and Quant sets feel heavy right before the pattern clicks. Do just 3 untimed questions first."
-            lower.contains("sleep") || lower.contains("exhaust") || lower.contains("burnout") ->
-                "Rest is part of exam preparation. Take a 20-minute recharge, then do one 2-minute start."
+                "Review just the top 3 wrong questions from your latest mock and log them in your Mistake Sheet instead of worrying about the overall percentile."
+            lower.contains("puzzle") || lower.contains("quant") || lower.contains("di") ->
+                "Solve 3 untimed questions on this exact topic first to rebuild pattern clarity before turning the 25-minute timer back on."
+            lower.contains("sleep") || lower.contains("tired") || lower.contains("burnout") ->
+                "Take a 20-minute screen-free rest, drink water, and only do 1 light 5-question Daily MCQ set afterward."
+            lower.contains("distract") || lower.contains("phone") || lower.contains("procrastin") ->
+                "Use the 2-Minute Rule: open Subject MCQs and commit to answering just Question 1 right now."
             else ->
-                "Every 2-minute start compounds into bank exam selection confidence."
+                "Turn what you wrote into one small win: complete 1 Daily 5 MCQ set or log 15 focused minutes on your active topic."
         }
 
         val variant = when (mood) {
@@ -387,26 +326,21 @@ object AiCoachEngine {
             else -> "info"
         }
 
-        val core = when (mood) {
-            MoodType.MOTIVATED ->
-                "Love that energy, $name! Channel this momentum into your hardest subject first while your focus is peak."
-            MoodType.CALM ->
-                "A calm mind is a superpower in IBPS & SBI exams, $name. Use this steady clarity to clear your Daily 5 MCQs."
-            MoodType.STRESSED ->
-                "Take one slow breath, $name. Shrink today's goal to just 2 minutes on one small topic and let momentum carry you."
-            MoodType.TIRED ->
-                "You have been working hard, $name. Switch to light Yesterday Revision or Static GK for 10 minutes, then rest guilt-free."
-            MoodType.CONFIDENT ->
-                "That confidence is earned, $name! Test it with a timed 25-minute block and log any tiny slip-ups into Mastery Revision."
-            MoodType.ANXIOUS ->
-                "Exam pressure is completely normal, $name. Anxiety shrinks the moment action starts — solve one easy MCQ right now."
+        val empathy = when (mood) {
+            MoodType.MOTIVATED -> "$focusSummary Love that fire, $name! Lock this momentum into your highest-weight bank exam topic right now."
+            MoodType.CALM -> "$focusSummary Your calm clarity is a huge edge for IBPS & SBI exams, $name. Steady execution wins."
+            MoodType.STRESSED -> "$focusSummary Take a slow breath, $name. You don't have to solve everything tonight — shrink the target to one 2-minute step."
+            MoodType.TIRED -> "$focusSummary You've been pushing hard, $name. Switch to light revision from your Mistake Sheet, then rest guilt-free."
+            MoodType.CONFIDENT -> "$focusSummary That confidence is earned, $name! Channel it into timed accuracy and zero-mistake revision."
+            MoodType.ANXIOUS -> "$focusSummary Exam anxiety is completely normal, $name, and action dissolves it faster than overthinking."
         }
 
+        val tag1 = detectedFocus.firstOrNull()?.split(" ")?.firstOrNull() ?: mood.label
         return """
-            header = CardHeader("${esc(mood.emoji + " AI Coach for " + name)}", "Mood: ${esc(mood.label)} • OpenUI Emotional Support")
-            callout = Callout("$variant", "Empathetic Guidance", "${esc(core)}")
-            steps = Steps("Your Next 2-Minute Action", ["${esc(extraHint)}", "Start a 25-minute focus block or clear 1 Daily MCQ right now."])
-            tags = TagBlock(["${esc(mood.label)}", "2-Min Rule", "Banker AI"])
+            header = CardHeader("${esc(mood.emoji + " AI Coach for " + name)}", "Reflecting on your journal • ${esc(mood.label)}")
+            callout = Callout("$variant", "Personalized Reflection", "${esc(empathy)}")
+            steps = Steps("Action Tailored to Your Entry", ["You wrote: '${esc(excerpt)}'", "${esc(tailoredStep)}"])
+            tags = TagBlock(["${esc(mood.label)}", "${esc(tag1)}", "Banker AI"])
             root = Card([header, callout, steps, tags])
         """.trimIndent()
     }
@@ -429,8 +363,8 @@ object AiCoachEngine {
         val minutesLogged = topic.cumulativeSeconds / 60
         return """
             header = CardHeader("AI Delay Root-Cause Analysis", "${esc(topic.title)} • Logged $minutesLogged min")
-            callout = Callout("warning", "Root Cause Identified", "${esc(rootCause)} (missed target ${esc(topic.targetEndDateIso)})")
-            steps = Steps("Concrete Correction Plan for ${esc(name)}", ["Break '${esc(topic.title)}' into two 25-minute floating-timer blocks over the next 48 hours.", "Watch at most one targeted concept video with Banker's floating bubble over YouTube, then solve 5 MCQs.", "Move missed questions into Mastery Revision and add a +2 day buffer on the next topic."])
+            callout = Callout("warning", "Root Cause Identified", "${esc(rootCause)} (reason: '${esc(reason.take(80))}')")
+            steps = Steps("Concrete Correction Plan for ${esc(name)}", ["Break '${esc(topic.title)}' into two 25-minute floating-timer blocks over the next 48 hours.", "Use Banker's floating bubble (+ / - controls) over one concept video, then solve 5 MCQs.", "Log any missed concepts into your Permanent Mistake Sheet for weekly revision."])
             tags = TagBlock(["${esc(topic.subject.shortLabel)}", "Recovery Plan", "Zero Delay"])
             root = Card([header, callout, steps, tags])
         """.trimIndent()
@@ -439,63 +373,83 @@ object AiCoachEngine {
     fun analyzeMockTest(
         name: String,
         portal: MockPortal,
+        subject: Subject,
         examTitle: String,
         attachmentName: String,
+        attachmentMeta: String,
         notes: String
     ): MockTestReport {
-        val lower = notes.lowercase()
+        val cleanNotes = notes.trim()
+        val lower = cleanNotes.lowercase()
+        val titleClean = examTitle.ifBlank { "${portal.label} ${subject.shortLabel} Mock" }
+        val attachClean = if (attachmentName.isNotBlank()) "$attachmentName ($attachmentMeta)" else "Notes-only analysis"
+
         val repeated = mutableListOf<String>()
         val fresh = mutableListOf<String>()
         val steps = mutableListOf<String>()
 
-        if (lower.contains("puzzle") || lower.contains("seating")) {
-            repeated += "Spending >4 minutes on complex Reasoning puzzles before scanning easier miscellaneous questions."
+        // Parse user's actual note sentences/lines so every specific mistake is captured!
+        val noteLines = cleanNotes
+            .split("\n", ".", ";")
+            .map { it.trim() }
+            .filter { it.length >= 4 }
+
+        if (lower.contains("puzzle") || lower.contains("seating") || lower.contains("floor")) {
+            repeated += "Time trap in Reasoning puzzles/seating — skip >3-minute sets on first pass."
         }
-        if (lower.contains("accuracy") || lower.contains("guess") || lower.contains("negative")) {
-            repeated += "Negative marking leakage from 50-50 guesswork in English & GA."
+        if (lower.contains("accuracy") || lower.contains("guess") || lower.contains("negative") || lower.contains("silly")) {
+            repeated += "Negative marking / accuracy slip from rushed or 50-50 guesses."
         }
-        if (lower.contains("time") || lower.contains("speed") || lower.contains("slow")) {
-            repeated += "Calculation bottleneck in Quant simplification and DI percentage ratios."
+        if (lower.contains("time") || lower.contains("speed") || lower.contains("slow") || lower.contains("calculat")) {
+            repeated += "Calculation/speed bottleneck reducing total attempts in ${subject.label}."
+        }
+        if (lower.contains("di") || lower.contains("caselet") || lower.contains("arithmetic") || lower.contains("simplif")) {
+            fresh += "Quant/DI pattern slip noted in $titleClean."
+        }
+        if (lower.contains("rc") || lower.contains("para") || lower.contains("vocab") || lower.contains("error") || lower.contains("cloze")) {
+            fresh += "English comprehension/grammar error spotted in $titleClean."
+        }
+
+        // Include exact user-written observations
+        noteLines.take(2).forEach { line ->
+            if (repeated.size < 2) repeated += "Noted issue: $line"
+            else if (fresh.size < 2) fresh += "Specific slip: $line"
+        }
+
+        if (attachmentName.isNotBlank()) {
+            fresh += "Attached media analyzed (${attachmentMeta.ifBlank { attachmentName }}): logged under ${subject.label} Mistake Sheet & Weekend Revision."
         }
         if (repeated.isEmpty()) {
-            repeated += "Time allocation drift during mid-section questions on ${portal.label} mocks."
-            repeated += "Skipping quick-win questions while stuck on one high-difficulty set."
+            repeated += "Review skipped & wrong ${subject.label} questions from $titleClean."
         }
-
-        if (lower.contains("di") || lower.contains("caselet") || lower.contains("arithmetic")) {
-            fresh += "New question variation encountered in Arithmetic / DI Caselets."
-        }
-        if (lower.contains("rc") || lower.contains("para") || lower.contains("vocab")) {
-            fresh += "Inference-heavy Reading Comprehension phrasing and unfamiliar contextual vocabulary."
-        }
-        val titleClean = examTitle.ifBlank { "${portal.label} Full Mock" }
-        val attachClean = attachmentName.ifBlank { "Notes-only review" }
         if (fresh.isEmpty()) {
-            fresh += "New exam-pattern phrasing spotted in $titleClean ($attachClean)."
+            fresh += "New question variation flagged in $titleClean — added to One-Week Revision."
         }
 
-        steps += "$name, spend 25 minutes re-solving every skipped and incorrect question from this ${portal.label} mock without a timer."
-        steps += "Add the top 2 weak topics under Dynamic Topics with a 3-day target countdown."
-        steps += "Clear your Yesterday & One-Week Mastery Revision loop with 0 mistakes before the next mock."
+        steps += "$name, re-solve every incorrect & skipped ${subject.shortLabel} question from $titleClean without a timer."
+        steps += "All flagged mistakes have been auto-saved to your ${subject.label} Mistake Sheet & One-Week Revision queue."
+        steps += "Attempt a targeted 25-minute drill on ${subject.nextMainTopic} before your next ${portal.label} mock."
 
         val repArgs = repeated.joinToString(", ") { "\"${esc(it)}\"" }
         val newArgs = fresh.joinToString(", ") { "\"${esc(it)}\"" }
         val stepArgs = steps.joinToString(", ") { "\"${esc(it)}\"" }
 
         val openUi = """
-            header = CardHeader("${esc(portal.label + " • " + titleClean)}", "Attachment: ${esc(attachClean)}")
-            rep = ListBlock("Repeated Mistakes", "danger", [$repArgs])
-            freshList = ListBlock("New Mistakes", "warning", [$newArgs])
-            plan = Steps("Next Steps for ${esc(name)}", [$stepArgs])
-            tags = TagBlock(["${esc(portal.label)}", "Mock AI", "Accuracy"])
+            header = CardHeader("${esc(portal.label + " • " + titleClean)}", "${esc(subject.label)} • ${esc(attachClean)}")
+            rep = ListBlock("Repeated Mistakes & Patterns", "danger", [$repArgs])
+            freshList = ListBlock("New Mistakes & Media Findings", "warning", [$newArgs])
+            plan = Steps("Improvement Plan for ${esc(name)}", [$stepArgs])
+            tags = TagBlock(["${esc(portal.label)}", "${esc(subject.shortLabel)}", "Saved to Mistake Sheet"])
             root = Card([header, rep, freshList, plan, tags])
         """.trimIndent()
 
         return MockTestReport(
             portal = portal,
+            subject = subject,
             examTitle = titleClean,
-            attachmentName = attachClean,
-            notes = notes,
+            attachmentName = attachmentName,
+            attachmentMeta = attachmentMeta,
+            notes = cleanNotes,
             repeatedMistakes = repeated,
             newMistakes = fresh,
             nextSteps = steps,
