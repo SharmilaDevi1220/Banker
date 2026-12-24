@@ -19,6 +19,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import com.sharmila.banker.MainActivity
+import com.sharmila.banker.R
 
 /**
  * Floating Circle Overlay (Module 5 + Upgrade #7):
@@ -88,7 +89,7 @@ class FloatingTimerService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("Banker Study Bubble Active")
             .setContentText("Focus timer running over your reference apps.")
-            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setSmallIcon(R.drawable.ic_banker_notification)
             .setOngoing(true)
             .build()
     }
