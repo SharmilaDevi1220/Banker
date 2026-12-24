@@ -3,10 +3,12 @@ package com.sharmila.banker.data
 import android.content.Context
 import com.google.gson.Gson
 import com.sharmila.banker.model.*
+import java.time.LocalDate
 
 data class PersistedBankerData(
     val profile: UserProfile = UserProfile(),
     val dailyActivityByDate: Map<String, Int> = emptyMap(),
+    val studySecondsByDate: Map<String, Long> = emptyMap(),
     val topics: List<StudyTopic> = BankerRepository.initialTopics(),
     val mcqAttemptsByDate: Map<String, Map<String, McqAttemptRecord>> = emptyMap(),
     val moodEntries: List<MoodEntry> = emptyList(),
@@ -23,19 +25,35 @@ class BankerStorage(context: Context) {
     private fun sanitize(raw: PersistedBankerData?): PersistedBankerData {
         if (raw == null) return PersistedBankerData()
         val safeProfile = raw.profile ?: UserProfile()
+        val safeQueue = (raw.revisionQueue ?: emptyList()).mapNotNull { item ->
+            if (item == null || item.question == null) null
+            else item.copy(
+                bucket = item.bucket ?: RevisionBucket.DAY_2,
+                addedDateIso = item.addedDateIso ?: LocalDate.now().toString(),
+                nextReviewDateIso = item.nextReviewDateIso ?: LocalDate.now().plusDays(1L).toString()
+            )
+        }
+        val safeReports = (raw.mockReports ?: emptyList()).mapNotNull { r ->
+            if (r == null) null
+            else r.copy(
+                detailedCoachFeedback = r.detailedCoachFeedback ?: "",
+                openUiLang = r.openUiLang ?: ""
+            )
+        }
         return PersistedBankerData(
             profile = safeProfile.copy(
-                aspirantName = safeProfile.aspirantName ?: "Aspirant",
-                targetExam = safeProfile.targetExam ?: "IBPS PO / SBI PO 2026",
+                aspirantName = safeProfile.aspirantName ?: "Sharmila Devi",
+                targetExam = safeProfile.targetExam ?: "IBPS PO / SBI PO 2027",
                 geminiApiKey = safeProfile.geminiApiKey ?: ""
             ),
             dailyActivityByDate = raw.dailyActivityByDate ?: emptyMap(),
+            studySecondsByDate = raw.studySecondsByDate ?: emptyMap(),
             topics = raw.topics ?: BankerRepository.initialTopics(),
             mcqAttemptsByDate = raw.mcqAttemptsByDate ?: emptyMap(),
             moodEntries = raw.moodEntries ?: emptyList(),
-            revisionQueue = raw.revisionQueue ?: emptyList(),
+            revisionQueue = safeQueue,
             mistakeSheet = raw.mistakeSheet ?: emptyList(),
-            mockReports = raw.mockReports ?: emptyList()
+            mockReports = safeReports
         )
     }
 
@@ -52,9 +70,7 @@ class BankerStorage(context: Context) {
         }
     }
 
-    fun exportJson(data: PersistedBankerData): String {
-        return gson.toJson(data)
-    }
+    fun exportJson(data: PersistedBankerData): String = gson.toJson(data)
 
     fun parseBackupJson(json: String): PersistedBankerData? {
         if (json.isBlank()) return null
