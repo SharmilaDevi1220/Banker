@@ -84,6 +84,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sharmila.banker.ui.BankerTab
 import com.sharmila.banker.model.DailyStreakPoint
+import com.sharmila.banker.model.PeriodStudyMetrics
 import com.sharmila.banker.model.StreakPeriod
 import com.sharmila.banker.ui.theme.LocalBankerColors
 import kotlin.math.roundToInt
@@ -440,6 +441,7 @@ fun FoldCalendarTabStrip(
 fun FoldScrubbableStreakGraph(
     points: List<DailyStreakPoint>,
     streakCount: Int,
+    metrics: PeriodStudyMetrics = PeriodStudyMetrics(),
     modifier: Modifier = Modifier
 ) {
     val colors = LocalBankerColors.current
@@ -511,24 +513,30 @@ fun FoldScrubbableStreakGraph(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 FoldMetricBadge(
-                    label = "Period Quests",
-                    value = "$totalQuests",
+                    label = "Studied",
+                    value = metrics.formattedStudyTime(),
                     accent = colors.accent,
                     modifier = Modifier.weight(1f)
                 )
                 FoldMetricBadge(
-                    label = "Active Days",
-                    value = "$activeDays/${points.size}",
+                    label = "Attempted",
+                    value = "${metrics.totalQuestions}",
+                    accent = colors.gold,
+                    modifier = Modifier.weight(1f)
+                )
+                FoldMetricBadge(
+                    label = "Correct",
+                    value = "${metrics.correctQuestions}",
                     accent = colors.emerald,
                     modifier = Modifier.weight(1f)
                 )
                 FoldMetricBadge(
-                    label = "Day Status",
-                    value = if (selectedPt.completedQuests > 0) "Studied" else "Rest",
-                    accent = if (selectedPt.completedQuests > 0) colors.gold else colors.textSecondary,
+                    label = "Incorrect",
+                    value = "${metrics.wrongQuestions}",
+                    accent = colors.danger,
                     modifier = Modifier.weight(1f)
                 )
             }
