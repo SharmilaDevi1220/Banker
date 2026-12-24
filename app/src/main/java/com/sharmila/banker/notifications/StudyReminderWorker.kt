@@ -8,6 +8,7 @@ import android.content.Intent
 import androidx.core.app.NotificationCompat
 import androidx.work.*
 import com.sharmila.banker.MainActivity
+import com.sharmila.banker.R
 import com.sharmila.banker.data.BankerRepository
 import java.util.concurrent.TimeUnit
 
@@ -76,7 +77,7 @@ class StudyReminderWorker(
             )
 
             val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setSmallIcon(R.drawable.ic_banker_notification)
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body))
