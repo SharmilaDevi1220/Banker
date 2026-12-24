@@ -28,12 +28,28 @@ enum class MoodType(val label: String, val emoji: String) {
     STRESSED("Stressed", "😣"),
     TIRED("Tired", "😴"),
     CONFIDENT("Confident", "💪"),
-    ANXIOUS("Anxious", "😟")
+    ANXIOUS("Anxious", "😟"),
+    OTHER("Other Feelings", "✍️")
 }
 
-enum class RevisionBucket(val label: String) {
-    YESTERDAY("Yesterday Revision"),
-    ONE_WEEK("One-Week / Weekend")
+/**
+ * Feature #5: Spaced Repetition intervals from Day 1 test date:
+ * Day 2 (+1d), Day 4 (+3d), Day 7 (+6d), Day 14 (+13d), Day 30 (+29d).
+ */
+enum class RevisionBucket(val label: String, val shortLabel: String, val offsetDaysFromDay1: Long) {
+    DAY_2("Day 2 (Next Day)", "Day 2", 1L),
+    DAY_4("Day 4 Revision", "Day 4", 3L),
+    DAY_7("Day 7 (Weekly)", "Day 7", 6L),
+    DAY_14("Day 14 (2-Week)", "Day 14", 13L),
+    DAY_30("Day 30 (Monthly)", "Day 30", 29L);
+
+    fun nextStage(): RevisionBucket? = when (this) {
+        DAY_2 -> DAY_4
+        DAY_4 -> DAY_7
+        DAY_7 -> DAY_14
+        DAY_14 -> DAY_30
+        DAY_30 -> null
+    }
 }
 
 enum class StreakPeriod(val label: String) {
@@ -61,6 +77,19 @@ data class DailyStreakPoint(
     val completedQuests: Int,
     val dateIso: String
 )
+
+data class PeriodStudyMetrics(
+    val totalStudySeconds: Long = 0L,
+    val totalQuestions: Int = 0,
+    val correctQuestions: Int = 0,
+    val wrongQuestions: Int = 0
+) {
+    fun formattedStudyTime(): String {
+        val hrs = totalStudySeconds / 3600L
+        val mins = (totalStudySeconds % 3600L) / 60L
+        return if (hrs > 0) "${hrs}h ${mins}m" else "${mins}m"
+    }
+}
 
 data class MoodEntry(
     val id: String = UUID.randomUUID().toString(),
@@ -113,10 +142,11 @@ data class StudyTopic(
 
 data class RevisionItem(
     val question: McqQuestion,
-    val bucket: RevisionBucket,
+    val bucket: RevisionBucket = RevisionBucket.DAY_2,
     val wrongAttempts: Int = 1,
     val mastered: Boolean = false,
-    val addedDateIso: String = LocalDate.now().toString()
+    val addedDateIso: String = LocalDate.now().toString(),
+    val nextReviewDateIso: String = LocalDate.now().plusDays(1L).toString()
 )
 
 data class MistakeRecord(
@@ -141,12 +171,24 @@ data class MockTestReport(
     val newMistakes: List<String>,
     val nextSteps: List<String>,
     val openUiLang: String = "",
+    val detailedCoachFeedback: String = "",
     val dateIso: String = LocalDate.now().toString()
+)
+
+data class StudyMaterialSession(
+    val id: String = UUID.randomUUID().toString(),
+    val sourceLabel: String,
+    val sourceType: String,
+    val subject: Subject,
+    val simpleSummary: String,
+    val questions: List<McqQuestion>,
+    val currentQuestionIndex: Int = 0,
+    val attempts: Map<String, McqAttemptRecord> = emptyMap()
 )
 
 data class UserProfile(
     val aspirantName: String = "Sharmila Devi",
-    val targetExam: String = "IBPS PO / SBI PO 2026",
+    val targetExam: String = "IBPS PO / SBI PO 2027",
     val dailyGoalMinutes: Int = 180,
     val twoMinuteNudgeEnabled: Boolean = true,
     val dailyQuoteNotificationEnabled: Boolean = true,
