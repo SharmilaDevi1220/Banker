@@ -4,38 +4,43 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Golden Bank Roof / Pediment -->
+    <!-- Graduation Cap (Bank Exam Aspirant) perched at top -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M54,20 L78,30 L54,40 L30,30 Z" />
+    <path
+        android:fillColor="#0284C7"
+        android:pathData="M39,34 L39,42 C39,45 46,47 54,47 C62,47 69,45 69,42 L69,34 L54,40 Z" />
+    <!-- Tassel -->
+    <path
+        android:strokeColor="#F59E0B"
+        android:strokeWidth="2.2"
+        android:strokeLineCap="round"
+        android:pathData="M75,31 L75,43" />
     <path
         android:fillColor="#F59E0B"
-        android:pathData="M54,26 L80,40 L28,40 Z" />
+        android:pathData="M75,44 m-2.5,0 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0" />
+
+    <!-- Golden Bank Pillars + Open Book Base -->
     <path
-        android:fillColor="#FBBF24"
-        android:pathData="M28,41 L80,41 L80,45 L28,45 Z" />
-    <!-- Three Crisp White Bank Pillars -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M34,47 L41,47 L41,69 L34,69 Z" />
+        android:fillColor="#F59E0B"
+        android:pathData="M30,50 L78,50 L78,54 L30,54 Z" />
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M50.5,47 L57.5,47 L57.5,69 L50.5,69 Z" />
+        android:pathData="M35,56 L41,56 L41,72 L35,72 Z" />
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M67,47 L74,47 L74,69 L67,69 Z" />
-    <!-- Base Steps -->
+        android:pathData="M51,56 L57,56 L57,72 L51,72 Z" />
     <path
-        android:fillColor="#E2E8F0"
-        android:pathData="M29,70 L79,70 L79,74 L29,74 Z" />
+        android:fillColor="#FFFFFF"
+        android:pathData="M67,56 L73,56 L73,72 L67,72 Z" />
+
+    <!-- Open Study Book at Base -->
     <path
-        android:fillColor="#CBD5E1"
-        android:pathData="M25,75 L83,75 L83,79 L25,79 Z" />
-    <!-- Emerald Success Check / Growth Badge -->
+        android:fillColor="#10B981"
+        android:pathData="M26,74 C36,72 46,74 54,78 C62,74 72,72 82,74 L82,82 C72,80 62,82 54,86 C46,82 36,80 26,82 Z" />
     <path
-        android:fillColor="#0E9F6E"
-        android:pathData="M74,68 m-10,0 a10,10 0 1,0 20,0 a10,10 0 1,0 -20,0" />
-    <path
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="2.8"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M69.5,68.2 L72.8,71.5 L79.0,64.8" />
+        android:fillColor="#FFFFFF"
+        android:fillAlpha="0.35"
+        android:pathData="M53,77 L55,77 L55,86 L53,86 Z" />
 </vector>
