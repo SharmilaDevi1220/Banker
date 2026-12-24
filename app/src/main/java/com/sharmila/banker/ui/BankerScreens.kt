@@ -5,14 +5,9 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.widget.Toast
-import java.io.File
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -27,15 +22,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sharmila.banker.data.BankerRepository
@@ -45,11 +35,12 @@ import com.sharmila.banker.ui.motion.*
 import com.sharmila.banker.ui.openui.OpenUiRenderer
 import com.sharmila.banker.ui.theme.BankerDanger
 import com.sharmila.banker.ui.theme.BankerEmerald
-import com.sharmila.banker.ui.theme.LocalBankerColors
 import com.sharmila.banker.ui.theme.BankerGold
-import com.sharmila.banker.ui.theme.BankerNavy
+import com.sharmila.banker.ui.theme.LocalBankerColors
 import com.sharmila.banker.viewmodel.BankerUiState
 import com.sharmila.banker.viewmodel.BankerViewModel
+import kotlinx.coroutines.delay
+import java.io.File
 import java.time.LocalDate
 
 enum class BankerTab(val label: String) {
@@ -61,7 +52,7 @@ enum class BankerTab(val label: String) {
 }
 
 private fun inspectUriMetadata(context: Context, uri: Uri): Pair<String, String> {
-    var displayName = uri.lastPathSegment ?: "attached_media"
+    var displayName = uri.lastPathSegment ?: "attached_file"
     var sizeBytes = -1L
     runCatching {
         context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
@@ -76,7 +67,7 @@ private fun inspectUriMetadata(context: Context, uri: Uri): Pair<String, String>
     val mime = context.contentResolver.getType(uri) ?: ""
     val sizeKb = if (sizeBytes > 0) "${(sizeBytes / 1024).coerceAtLeast(1)} KB" else "size unknown"
 
-    var extra = when {
+    val extra = when {
         mime.startsWith("video/") -> "Screen Recording ($sizeKb)"
         mime.startsWith("image/") -> {
             val dims = runCatching {
@@ -86,7 +77,9 @@ private fun inspectUriMetadata(context: Context, uri: Uri): Pair<String, String>
             }.getOrDefault("")
             "Screenshot (${dims}$sizeKb)"
         }
-        else -> "Media ($sizeKb)"
+        mime.contains("pdf") || displayName.lowercase().endsWith(".pdf") -> "PDF Document ($sizeKb)"
+        displayName.lowercase().endsWith(".docx") || displayName.lowercase().endsWith(".doc") -> "Word Document ($sizeKb)"
+        else -> "File ($sizeKb)"
     }
     return displayName to extra
 }
@@ -100,21 +93,32 @@ fun BankerApp(
 ) {
     val state by viewModel.uiState.collectAsState()
     var activeTab by remember { mutableStateOf(BankerTab.DASHBOARD) }
+    // Feature #6: 3-step Concept-First accountability popup state (0=none, 1=concept?, 2=10s warning, 3=daily quiz nudge)
+    var conceptPopupStep by remember { mutableIntStateOf(0) }
+    var hasAnsweredConceptPrompt by remember { mutableStateOf(false) }
+
     LaunchedEffect(activeTab) {
         viewModel.setStudyTabActive(activeTab == BankerTab.STUDY)
+        if (activeTab == BankerTab.STUDY && !hasAnsweredConceptPrompt) {
+            conceptPopupStep = 1
+        }
     }
+
     val streakCount = state.currentStreakCount()
     val colors = LocalBankerColors.current
     val isDark = state.profile.isDarkMode
 
     Scaffold(
         containerColor = colors.bg,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
+            // Bug #2 Fix: Explicit statusBars inset padding + 6.dp breathing space so clock & icons never overlap header
             Surface(
                 color = colors.bg,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .statusBarsPadding()
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(top = 6.dp)
             ) {
                 Row(
                     modifier = Modifier
@@ -193,17 +197,133 @@ fun BankerApp(
             }
         }
     }
+
+    // Feature #6: 3-Step Concept-First Accountability Popup Flow
+    if (conceptPopupStep == 1) {
+        AlertDialog(
+            onDismissRequest = {
+                hasAnsweredConceptPrompt = true
+                conceptPopupStep = 0
+            },
+            title = { Text("Concept Check First?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text("Would you like to complete the concept first before taking your daily quiz?")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        hasAnsweredConceptPrompt = true
+                        conceptPopupStep = 0
+                        activeTab = BankerTab.TIMER
+                        viewModel.startFocusTimerImmediately()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = BankerEmerald)
+                ) {
+                    Text("Yes, Start Timer")
+                }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { conceptPopupStep = 2 }) {
+                    Text("No")
+                }
+            }
+        )
+    } else if (conceptPopupStep == 2) {
+        var secondsLeft by remember { mutableIntStateOf(10) }
+        LaunchedEffect(Unit) {
+            while (secondsLeft > 0) {
+                delay(1000L)
+                secondsLeft--
+            }
+            if (conceptPopupStep == 2) conceptPopupStep = 3
+        }
+        AlertDialog(
+            onDismissRequest = { },
+            title = {
+                Text(
+                    "⚠️ Accountability Check (${secondsLeft}s)",
+                    fontWeight = FontWeight.Bold,
+                    color = BankerGold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Do you want to clear your bank exam this year (2027) — or keep postponing it?",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        "Every skipped concept adds up. Stay honest with your goal, ${state.profile.aspirantName}!",
+                        fontSize = 12.5.sp,
+                        color = colors.textSecondary
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { conceptPopupStep = 3 },
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.accent)
+                ) {
+                    Text("Skip (${secondsLeft}s)")
+                }
+            }
+        )
+    } else if (conceptPopupStep == 3) {
+        AlertDialog(
+            onDismissRequest = {
+                hasAnsweredConceptPrompt = true
+                conceptPopupStep = 0
+            },
+            title = { Text("🔥 Keep Your Streak Alive!", fontWeight = FontWeight.Bold, color = BankerEmerald) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "At least take your daily quizzes — it hardly takes 10 minutes to continue your streak!",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Surface(
+                        color = BankerGold.copy(alpha = 0.12f),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, BankerGold.copy(alpha = 0.35f))
+                    ) {
+                        Text(
+                            "“${state.dailyQuote}”",
+                            modifier = Modifier.padding(10.dp),
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = colors.textPrimary
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        hasAnsweredConceptPrompt = true
+                        conceptPopupStep = 0
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = BankerEmerald)
+                ) {
+                    Text("Go to Daily Quizzes")
+                }
+            }
+        )
+    }
 }
 
 @Composable
 private fun DashboardScreen(state: BankerUiState, viewModel: BankerViewModel, onInstallDownloadedApk: (File) -> Unit) {
     val context = LocalContext.current
-    var periodDropdownOpen by remember { mutableStateOf(false) }
     var alarmHour by remember(state.profile.motivationHour) { mutableIntStateOf(state.profile.motivationHour) }
     var alarmMin by remember(state.profile.motivationMinute) { mutableIntStateOf(state.profile.motivationMinute) }
 
     val periodPoints = remember(state.dailyActivityByDate, state.selectedStreakPeriod) {
         state.streakPointsForSelectedPeriod()
+    }
+    val periodMetrics = remember(state.studySecondsByDate, state.mcqAttemptsByDate, state.selectedStreakPeriod) {
+        state.periodMetricsForSelectedPeriod()
     }
     val streakCount = remember(state.dailyActivityByDate) {
         state.currentStreakCount()
@@ -213,7 +333,7 @@ private fun DashboardScreen(state: BankerUiState, viewModel: BankerViewModel, on
         modifier = Modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // In-App Update Banner (shows automatically when a newer GitHub Release exists)
+        // In-App Update Banner
         item {
             val upd by viewModel.updateState.collectAsState()
             val info = upd.updateInfo
@@ -266,7 +386,7 @@ private fun DashboardScreen(state: BankerUiState, viewModel: BankerViewModel, on
             }
         }
 
-        // Module 4 + Upgrade #3: Daily Motivation & Alarm Time Picker (Unslopped layout)
+        // Daily Motivation & Alarm Time Picker
         item {
             val c = LocalBankerColors.current
             OpalCard {
@@ -275,12 +395,7 @@ private fun DashboardScreen(state: BankerUiState, viewModel: BankerViewModel, on
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        "Daily Focus",
-                        color = c.gold,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 12.sp
-                    )
+                    Text("Daily Focus", color = c.gold, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                     Text(
                         "Alarm ${String.format("%02d:%02d", alarmHour, alarmMin)}",
                         color = c.textSecondary,
@@ -340,28 +455,20 @@ private fun DashboardScreen(state: BankerUiState, viewModel: BankerViewModel, on
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedButton(
-                        onClick = {
-                            StudyReminderWorker.sendInstantNudge(context, StudyReminderWorker.TYPE_TWO_MINUTE)
-                        },
+                        onClick = { StudyReminderWorker.sendInstantNudge(context, StudyReminderWorker.TYPE_TWO_MINUTE) },
                         modifier = Modifier.weight(1f).height(36.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                    ) {
-                        Text("2-Min Nudge", color = c.textPrimary, fontSize = 12.sp, maxLines = 1)
-                    }
+                    ) { Text("2-Min Nudge", color = c.textPrimary, fontSize = 12.sp, maxLines = 1) }
                     OutlinedButton(
-                        onClick = {
-                            StudyReminderWorker.sendInstantNudge(context, StudyReminderWorker.TYPE_DAILY_QUOTE)
-                        },
+                        onClick = { StudyReminderWorker.sendInstantNudge(context, StudyReminderWorker.TYPE_DAILY_QUOTE) },
                         modifier = Modifier.weight(1f).height(36.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                    ) {
-                        Text("Test Quote", color = c.textPrimary, fontSize = 12.sp, maxLines = 1)
-                    }
+                    ) { Text("Test Quote", color = c.textPrimary, fontSize = 12.sp, maxLines = 1) }
                 }
             }
         }
 
-        // Module 1 + Upgrade #1 + Unslopped Fold & Duolingo Scrubbable Streak Graph
+        // Bug #3 & #4 Fix: Single clean 4-tab period strip + Study Time / Attempted / Correct / Incorrect metrics
         item {
             OpalCard {
                 Row(
@@ -378,12 +485,13 @@ private fun DashboardScreen(state: BankerUiState, viewModel: BankerViewModel, on
                 )
                 FoldScrubbableStreakGraph(
                     points = periodPoints,
-                    streakCount = streakCount
+                    streakCount = streakCount,
+                    metrics = periodMetrics
                 )
             }
         }
 
-        // Module 14: Overall & Subject-Wise Roadmap (starts at 0% real user progress)
+        // Overall & Subject-Wise Roadmap
         item {
             OpalCard {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -420,63 +528,6 @@ private fun DashboardScreen(state: BankerUiState, viewModel: BankerViewModel, on
 }
 
 @Composable
-private fun StreakLineGraph(points: List<DailyStreakPoint>) {
-    var selectedIndex by remember(points) { mutableIntStateOf(points.lastIndex.coerceAtLeast(0)) }
-    val maxVal = (points.maxOfOrNull { it.completedQuests } ?: 5).coerceAtLeast(5)
-    val selectedPt = points.getOrNull(selectedIndex)
-
-    Column {
-        if (selectedPt != null) {
-            Text(
-                "${selectedPt.fullDateLabel}: ${selectedPt.completedQuests} quest(s) completed",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = LocalBankerColors.current.accent
-            )
-            Spacer(Modifier.height(4.dp))
-        }
-        Canvas(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(140.dp)
-                .padding(horizontal = 8.dp, vertical = 8.dp)
-        ) {
-            if (points.size < 2) return@Canvas
-            val stepX = size.width / (points.size - 1)
-            val path = Path()
-            val coords = points.mapIndexed { idx, pt ->
-                val x = idx * stepX
-                val y = size.height - (pt.completedQuests.toFloat() / maxVal) * (size.height - 20f)
-                Offset(x, y)
-            }
-            coords.forEachIndexed { idx, pt ->
-                if (idx == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
-            }
-            drawPath(path = path, color = BankerEmerald, style = Stroke(width = 6f))
-            coords.forEachIndexed { idx, pt ->
-                drawCircle(
-                    color = if (idx == selectedIndex) BankerGold else BankerNavy,
-                    radius = if (idx == selectedIndex) 12f else 8f,
-                    center = pt
-                )
-            }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            points.forEachIndexed { idx, pt ->
-                Text(
-                    text = "${pt.dayLabel}\n(${pt.completedQuests})",
-                    fontSize = 10.sp,
-                    textAlign = TextAlign.Center,
-                    fontWeight = if (idx == selectedIndex) FontWeight.Bold else FontWeight.Normal,
-                    color = if (idx == selectedIndex) BankerNavy else Color.Gray,
-                    modifier = Modifier.clickable { selectedIndex = idx }
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun SubjectStudyScreen(state: BankerUiState, viewModel: BankerViewModel) {
     val subject = state.selectedSubject
     val mcqs = BankerRepository.dailyMcqsForDate(subject)
@@ -488,6 +539,7 @@ private fun SubjectStudyScreen(state: BankerUiState, viewModel: BankerViewModel)
     val wrongAttempts = subjectAttempts.filter { !it.isCorrect }
     val correctTime = correctAttempts.sumOf { it.durationSeconds }
     val wrongTime = wrongAttempts.sumOf { it.durationSeconds }
+    val quizStarted = state.startedQuizSubjects.contains(subject) || subjectAttempts.isNotEmpty()
 
     val subjectTopics = state.topics.filter { it.subject == subject }
 
@@ -497,7 +549,6 @@ private fun SubjectStudyScreen(state: BankerUiState, viewModel: BankerViewModel)
     var delayReasonInput by remember { mutableStateOf("") }
 
     Column(Modifier.fillMaxSize()) {
-        // Module 6: 5-Subject Header
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -519,12 +570,11 @@ private fun SubjectStudyScreen(state: BankerUiState, viewModel: BankerViewModel)
             modifier = Modifier.fillMaxSize().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Upgrade #6: Today's Subject Performance & Duration Summary
             item {
                 OpalCard {
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            "Today's ${subject.label} Summary (${subjectAttempts.size}/${mcqs.size} done • Saved for ${state.todayIso()})",
+                            "Today's ${subject.label} Summary (${subjectAttempts.size}/${mcqs.size} done • ${state.todayIso()})",
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp,
                             color = LocalBankerColors.current.accent
@@ -537,80 +587,101 @@ private fun SubjectStudyScreen(state: BankerUiState, viewModel: BankerViewModel)
                 }
             }
 
-            // Module 7 + Upgrades #4, #5, #9: Daily 5 MCQs with Live Duration & Crackers Celebration
+            // Bug #1 Fix: Show Start Test button before starting the MCQ timer
             if (currentMcq != null) {
                 item {
-                    val existingAttempt = todayAttempts[currentMcq.id]
-                    OpalCard(glowAccent = LocalBankerColors.current.emerald) {
-                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("Daily 5 MCQs • ${subject.shortLabel}", fontWeight = FontWeight.Bold)
+                    if (!quizStarted) {
+                        OpalCard(glowAccent = LocalBankerColors.current.emerald) {
+                            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("Daily 5 MCQs • ${subject.label}", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                Text(
+                                    "Timer is paused until you tap Start Test. Ready to test your speed & accuracy?",
+                                    fontSize = 13.sp,
+                                    color = LocalBankerColors.current.textSecondary
+                                )
+                                Button(
+                                    onClick = { viewModel.startDailyQuiz(subject) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = BankerEmerald),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Start ${subject.shortLabel} Test", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    } else {
+                        val existingAttempt = todayAttempts[currentMcq.id]
+                        OpalCard(glowAccent = LocalBankerColors.current.emerald) {
+                            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text("⏱ ", fontSize = 12.sp)
+                                    Text("Daily 5 MCQs • ${subject.shortLabel}", fontWeight = FontWeight.Bold)
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text("⏱ ", fontSize = 12.sp)
+                                            FinmaRollingDigits(
+                                                text = if (existingAttempt != null) "${existingAttempt.durationSeconds}s" else "${viewModel.mcqElapsedSeconds.collectAsState().value}s",
+                                                color = BankerGold,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 12.sp
+                                            )
+                                        }
                                         FinmaRollingDigits(
-                                            text = if (existingAttempt != null) "${existingAttempt.durationSeconds}s" else "${viewModel.mcqElapsedSeconds.collectAsState().value}s",
-                                            color = BankerGold,
+                                            text = "Q${currentIdx + 1}/${mcqs.size}",
+                                            color = BankerEmerald,
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 12.sp
                                         )
                                     }
-                                    FinmaRollingDigits(
-                                        text = "Q${currentIdx + 1}/${mcqs.size}",
-                                        color = BankerEmerald,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 12.sp
+                                }
+                                DuolingoMcqProgressBar(
+                                    answeredCount = subjectAttempts.size,
+                                    totalCount = mcqs.size,
+                                    justAnsweredCorrect = state.showCelebrationBurst || (existingAttempt?.isCorrect == true)
+                                )
+                                Text(currentMcq.question, fontWeight = FontWeight.Medium)
+
+                                currentMcq.options.forEachIndexed { idx, opt ->
+                                    BrilliantSpringMcqOption(
+                                        optionIndex = idx,
+                                        optionText = opt,
+                                        chosenIndex = existingAttempt?.selectedOption,
+                                        correctIndex = currentMcq.correctIndex,
+                                        onSelect = { viewModel.answerDailyMcq(currentMcq, idx) }
                                     )
                                 }
-                            }
-                            DuolingoMcqProgressBar(
-                                answeredCount = subjectAttempts.size,
-                                totalCount = mcqs.size,
-                                justAnsweredCorrect = state.showCelebrationBurst || (existingAttempt?.isCorrect == true)
-                            )
-                            Text(currentMcq.question, fontWeight = FontWeight.Medium)
 
-                            currentMcq.options.forEachIndexed { idx, opt ->
-                                BrilliantSpringMcqOption(
-                                    optionIndex = idx,
-                                    optionText = opt,
-                                    chosenIndex = existingAttempt?.selectedOption,
-                                    correctIndex = currentMcq.correctIndex,
-                                    onSelect = { viewModel.answerDailyMcq(currentMcq, idx) }
+                                DuolingoSuccessPulseBanner(
+                                    visible = state.showCelebrationBurst || (existingAttempt?.isCorrect == true)
                                 )
-                            }
 
-                            // Upgrade #9 + v0.6 Duolingo Green Pulse + Crackers Celebration
-                            DuolingoSuccessPulseBanner(
-                                visible = state.showCelebrationBurst || (existingAttempt?.isCorrect == true)
-                            )
+                                if (state.mcqFeedback.isNotBlank()) {
+                                    Text(state.mcqFeedback, fontSize = 13.sp, color = LocalBankerColors.current.accent)
+                                } else if (existingAttempt != null) {
+                                    Text(
+                                        "Saved (${existingAttempt.durationSeconds}s) — ${currentMcq.explanation}",
+                                        fontSize = 12.sp,
+                                        color = LocalBankerColors.current.textSecondary
+                                    )
+                                }
 
-                            if (state.mcqFeedback.isNotBlank()) {
-                                Text(state.mcqFeedback, fontSize = 13.sp, color = LocalBankerColors.current.accent)
-                            } else if (existingAttempt != null) {
-                                Text(
-                                    "Saved (${existingAttempt.durationSeconds}s) — ${currentMcq.explanation}",
-                                    fontSize = 12.sp,
-                                    color = LocalBankerColors.current.textSecondary
-                                )
-                            }
-
-                            Button(onClick = { viewModel.nextMcq(subject) }) {
-                                Text("Next Question")
+                                Button(onClick = { viewModel.nextMcq(subject) }) {
+                                    Text("Next Question")
+                                }
                             }
                         }
                     }
                 }
             }
 
-            // Module 8 & 9: Dynamic Topics
+            // Dynamic Topics
             item {
                 OpalCard {
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -644,7 +715,6 @@ private fun SubjectStudyScreen(state: BankerUiState, viewModel: BankerViewModel)
                 }
             }
 
-            // Module 9, 10, 11: Topic List & AI Delay Root-Cause Analyzer
             items(subjectTopics, key = { it.id }) { topic ->
                 val daysLeft = topic.daysRemaining()
                 OpalCard {
@@ -706,9 +776,7 @@ private fun SubjectStudyScreen(state: BankerUiState, viewModel: BankerViewModel)
                 Button(onClick = {
                     delayDialogTopic?.let { viewModel.logDelayReasonAndAnalyze(it.id, delayReasonInput) }
                     delayDialogTopic = null
-                }) {
-                    Text("Analyze Root Cause")
-                }
+                }) { Text("Analyze Root Cause") }
             },
             dismissButton = {
                 TextButton(onClick = { delayDialogTopic = null }) { Text("Cancel") }
@@ -799,30 +867,44 @@ private fun TimerScreen(
     }
 }
 
+/** Feature #5: Spaced Repetition (Day 2 -> Day 4 -> Day 7 -> Day 14 -> Day 30) + Detailed Mistake Sheet */
 @Composable
 private fun MasteryRevisionScreen(state: BankerUiState, viewModel: BankerViewModel) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
-    var viewMode by remember { mutableIntStateOf(0) } // 0 = Yesterday, 1 = One-Week, 2 = Mistake Sheet
+    var selectedTab by remember { mutableStateOf<RevisionBucket?>(RevisionBucket.DAY_2) } // null = Mistake Sheet
     var lastFeedback by remember { mutableStateOf("") }
     var sheetSubjectFilter by remember { mutableStateOf<Subject?>(null) }
 
-    val selectedBucket = if (viewMode == 0) RevisionBucket.YESTERDAY else RevisionBucket.ONE_WEEK
-    val activeItems = state.revisionQueue.filter { it.bucket == selectedBucket && !it.mastered }
-
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Mastery Revision & Mistake Sheet", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("Spaced Revision & Mistake Sheet", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Text(
+                "Day 1 Test → Day 2 → Day 4 → Day 7 → Day 14 → Day 30 Mastery",
+                fontSize = 11.5.sp,
+                color = LocalBankerColors.current.textSecondary
+            )
+        }
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            FilterChip(selected = viewMode == 0, onClick = { viewMode = 0; lastFeedback = "" }, label = { Text("Yesterday (${state.revisionQueue.count { it.bucket == RevisionBucket.YESTERDAY && !it.mastered }})") })
-            FilterChip(selected = viewMode == 1, onClick = { viewMode = 1; lastFeedback = "" }, label = { Text("One-Week (${state.revisionQueue.count { it.bucket == RevisionBucket.ONE_WEEK && !it.mastered }})") })
-            FilterChip(selected = viewMode == 2, onClick = { viewMode = 2 }, label = { Text("Mistake Sheet (${state.mistakeSheet.size})") })
+            RevisionBucket.entries.forEach { bucket ->
+                val count = state.revisionQueue.count { it.bucket == bucket && !it.mastered }
+                FilterChip(
+                    selected = selectedTab == bucket,
+                    onClick = { selectedTab = bucket; lastFeedback = "" },
+                    label = { Text("${bucket.shortLabel} ($count)") }
+                )
+            }
+            FilterChip(
+                selected = selectedTab == null,
+                onClick = { selectedTab = null },
+                label = { Text("Mistake Sheet (${state.mistakeSheet.size})") }
+            )
         }
 
-        if (viewMode == 2) {
-            // Upgrade #8: Permanent Subject-Wise Mistake Sheet (Beginning to Exam Crack)
+        if (selectedTab == null) {
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -844,69 +926,71 @@ private fun MasteryRevisionScreen(state: BankerUiState, viewModel: BankerViewMod
                         filteredMistakes.forEachIndexed { i, m ->
                             appendLine("${i + 1}. [${m.subject.label} | ${m.dateIso} | ${m.source}] ${m.title}")
                             appendLine("   Mistake: ${m.mistakeDetail}")
-                            appendLine("   Fix: ${m.correctionNote}")
+                            appendLine("   Detailed Fix: ${m.correctionNote}")
                         }
                     }
                     clipboard.setText(AnnotatedString(exportText))
-                    Toast.makeText(context, "Copied ${filteredMistakes.size} mistake(s) for pre-exam revision!", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "Copied ${filteredMistakes.size} mistake(s) for exam revision!", Toast.LENGTH_SHORT).show()
                 },
                 enabled = filteredMistakes.isNotEmpty()
             ) {
-                Text("Copy Mistake Sheet for Exam Revision")
+                Text("Copy Detailed Mistake Sheet")
             }
 
             if (filteredMistakes.isEmpty()) {
-                Card {
-                    Column(Modifier.padding(18.dp)) {
-                        Text("No Mistakes Logged Yet", fontWeight = FontWeight.Bold, color = BankerEmerald)
-                        Text(
-                            "Every wrong Daily MCQ and Mock Test mistake is automatically saved here by subject from day 1 until you crack your exam.",
-                            fontSize = 13.sp,
-                            color = LocalBankerColors.current.textSecondary
-                        )
-                    }
+                OpalCard {
+                    Text("No Mistakes Logged Yet", fontWeight = FontWeight.Bold, color = BankerEmerald)
+                    Text(
+                        "Every wrong Daily MCQ, Study Material MCQ, and Mock Test mistake is saved here with detailed explanations.",
+                        fontSize = 13.sp,
+                        color = LocalBankerColors.current.textSecondary
+                    )
                 }
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(filteredMistakes, key = { it.id }) { m ->
-                        Card {
-                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("${m.subject.label} • ${m.source} • ${m.dateIso}", fontSize = 11.sp, color = BankerGold, fontWeight = FontWeight.Bold)
-                                Text(m.title, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                Text(m.mistakeDetail, fontSize = 12.sp, color = BankerDanger)
-                                Text(m.correctionNote, fontSize = 12.sp, color = BankerEmerald)
-                            }
+                        OpalCard {
+                            Text("${m.subject.label} • ${m.source} • ${m.dateIso}", fontSize = 11.sp, color = BankerGold, fontWeight = FontWeight.Bold)
+                            Text(m.title, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                            Text(m.mistakeDetail, fontSize = 12.sp, color = BankerDanger)
+                            Text(m.correctionNote, fontSize = 12.sp, color = BankerEmerald)
                         }
                     }
                 }
             }
         } else {
+            val activeBucket = selectedTab!!
+            val activeItems = state.revisionQueue.filter { it.bucket == activeBucket && !it.mastered }
+
             if (lastFeedback.isNotBlank()) {
-                Surface(color = BankerEmerald.copy(alpha = 0.12f), shape = RoundedCornerShape(8.dp)) {
-                    Text(lastFeedback, modifier = Modifier.padding(10.dp), fontSize = 13.sp)
+                Surface(color = BankerEmerald.copy(alpha = 0.12f), shape = RoundedCornerShape(10.dp)) {
+                    Text(lastFeedback, modifier = Modifier.padding(10.dp), fontSize = 12.5.sp)
                 }
             }
 
             if (activeItems.isEmpty()) {
-                Card {
-                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Queue Clear — Zero Unmastered Mistakes!", fontWeight = FontWeight.Bold, color = BankerEmerald)
-                        Text(
-                            "Whenever you miss a Daily MCQ or log a Mock Test mistake, it automatically appears here and loops until you answer with zero mistakes.",
-                            fontSize = 13.sp,
-                            color = LocalBankerColors.current.textSecondary
-                        )
-                    }
+                OpalCard {
+                    Text("${activeBucket.label} Queue Clear!", fontWeight = FontWeight.Bold, color = BankerEmerald)
+                    Text(
+                        "Mistakes start at Day 2 and advance through Day 4, Day 7 (Weekly), Day 14, and Day 30 (Monthly) as you solve them.",
+                        fontSize = 13.sp,
+                        color = LocalBankerColors.current.textSecondary
+                    )
                 }
             } else {
                 val current = activeItems.first()
                 OpalCard {
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            "${current.question.subject.label} • Remaining in queue: ${activeItems.size} • Past misses: ${current.wrongAttempts}",
+                            "${current.question.subject.label} • ${activeBucket.label} • Due: ${current.nextReviewDateIso}",
                             fontSize = 12.sp,
                             color = BankerGold,
                             fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            "Remaining: ${activeItems.size} • Past misses: ${current.wrongAttempts}",
+                            fontSize = 11.5.sp,
+                            color = LocalBankerColors.current.textSecondary
                         )
                         Text(current.question.question, fontWeight = FontWeight.Medium)
                         current.question.options.forEachIndexed { idx, opt ->
@@ -929,27 +1013,48 @@ private fun MasteryRevisionScreen(state: BankerUiState, viewModel: BankerViewMod
 private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewModel, onInstallDownloadedApk: (File) -> Unit) {
     val context = LocalContext.current
 
-    // Module 2: Mood Journal
+    // Bug #5: Mood Journal with "Other Feelings" conditional text input
     var selectedMood by remember { mutableStateOf(MoodType.MOTIVATED) }
     var journalText by remember { mutableStateOf("") }
 
-    // Module 13: Mock Test AI Analysis
+    // Feature #3: Study Material AI (PDF / Word / Google Sheet / YouTube — 1 at a time)
+    var materialType by remember { mutableStateOf("PDF / Word") }
+    var materialSubject by remember { mutableStateOf(Subject.QUANT) }
+    var materialLinkInput by remember { mutableStateOf("") }
+    var materialFileName by remember { mutableStateOf("") }
+    var materialFileUri by remember { mutableStateOf<Uri?>(null) }
+
+    val docPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val (name, _) = inspectUriMetadata(context, uri)
+            materialFileName = name
+            materialFileUri = uri
+        }
+    }
+
+    // Feature #4: Mock Test AI Coach (Screenshot/Screen Recording + exact score math)
     var selectedPortal by remember { mutableStateOf(MockPortal.OLIVEBOARD) }
     var selectedMockSubject by remember { mutableStateOf(Subject.QUANT) }
     var mockTitle by remember { mutableStateOf("") }
     var mockNotes by remember { mutableStateOf("") }
     var attachedMediaName by remember { mutableStateOf("") }
     var attachedMediaMeta by remember { mutableStateOf("") }
+    var attachedMediaUri by remember { mutableStateOf<Uri?>(null) }
+    var totalQsInput by remember { mutableStateOf("") }
+    var attemptedQsInput by remember { mutableStateOf("") }
+    var correctQsInput by remember { mutableStateOf("") }
+    var wrongQsInput by remember { mutableStateOf("") }
 
     val mediaPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
             val (name, meta) = inspectUriMetadata(context, uri)
             attachedMediaName = name
             attachedMediaMeta = meta
+            attachedMediaUri = uri
         }
     }
 
-    // Module 15: Personalized User Profile
+    // Profile
     var nameInput by remember(state.profile.aspirantName) { mutableStateOf(state.profile.aspirantName) }
     var examInput by remember(state.profile.targetExam) { mutableStateOf(state.profile.targetExam) }
     var apiKeyInput by remember(state.profile.geminiApiKey) { mutableStateOf(state.profile.geminiApiKey) }
@@ -958,57 +1063,171 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
         modifier = Modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Module 2: Mood Journal & Text-Aware OpenUI AI Emotional Support
+        // Feature #3: Study Material AI (PDF, Word Doc, Google Sheet, YouTube Link)
         item {
-            OpalCard {
+            val c = LocalBankerColors.current
+            OpalCard(glowAccent = c.accent) {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Mood Journal & AI Emotional Support", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                    Column {
-                        MoodType.entries.chunked(2).forEach { pair ->
-                            Row(Modifier.fillMaxWidth()) {
-                                pair.forEach { mood ->
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.weight(1f).clickable { selectedMood = mood }
-                                    ) {
-                                        RadioButton(
-                                            selected = selectedMood == mood,
-                                            onClick = { selectedMood = mood }
-                                        )
-                                        Text("${mood.emoji} ${mood.label}", fontSize = 13.sp)
+                    Text("Study Material AI Tutor", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Text(
+                        "Attach 1 PDF, Word doc, Google Sheet, or YouTube link -> Easy explanation + Timed MCQ quiz + Auto Mistake Sheet.",
+                        fontSize = 12.sp,
+                        color = c.textSecondary
+                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf("PDF / Word", "Google Sheet", "YouTube Link").forEach { kind ->
+                            FilterChip(
+                                selected = materialType == kind,
+                                onClick = {
+                                    materialType = kind
+                                    if (kind != "PDF / Word") {
+                                        materialFileUri = null
+                                        materialFileName = ""
                                     }
-                                }
-                            }
+                                },
+                                label = { Text(kind) }
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Subject.entries.forEach { subj ->
+                            FilterChip(
+                                selected = materialSubject == subj,
+                                onClick = { materialSubject = subj },
+                                label = { Text(subj.shortLabel) }
+                            )
+                        }
+                    }
+                    if (materialType == "PDF / Word") {
+                        OutlinedButton(
+                            onClick = {
+                                docPicker.launch(
+                                    arrayOf(
+                                        "application/pdf",
+                                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                        "text/plain",
+                                        "text/csv",
+                                        "*/*"
+                                    )
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                if (materialFileName.isBlank()) "Attach PDF or Word (.docx) File"
+                                else "Attached: $materialFileName"
+                            )
                         }
                     }
                     OutlinedTextField(
-                        value = journalText,
-                        onValueChange = { if (it.length <= 10_000) journalText = it },
-                        label = { Text("Share how your prep feels today (${journalText.length}/10,000)") },
-                        minLines = 3,
+                        value = materialLinkInput,
+                        onValueChange = { materialLinkInput = it },
+                        label = {
+                            Text(
+                                when (materialType) {
+                                    "YouTube Link" -> "Paste YouTube Video URL & topic title"
+                                    "Google Sheet" -> "Paste Google Sheet URL or key rows"
+                                    else -> "Optional focus notes or topic name"
+                                }
+                            )
+                        },
                         modifier = Modifier.fillMaxWidth()
                     )
-                    if (state.moodValidationError.isNotBlank()) {
-                        Text(state.moodValidationError, color = BankerDanger, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    if (state.materialError.isNotBlank()) {
+                        Text(state.materialError, color = BankerDanger, fontSize = 12.sp)
                     }
-                    Button(onClick = {
-                        viewModel.submitMoodEntry(selectedMood, journalText)
-                        if (journalText.isNotBlank()) journalText = ""
-                    }) {
-                        Text("Get Empathetic AI Support")
+                    Button(
+                        onClick = {
+                            viewModel.analyzeStudyMaterial(
+                                subject = materialSubject,
+                                sourceLabel = materialFileName,
+                                sourceType = materialType,
+                                linkOrNotes = materialLinkInput,
+                                fileUri = materialFileUri
+                            )
+                        },
+                        enabled = !state.isAnalyzingMaterial,
+                        colors = ButtonDefaults.buttonColors(containerColor = c.emerald),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (state.isAnalyzingMaterial) "Analyzing Material..." else "Explain Simply & Start Timed MCQ")
                     }
-                    state.moodEntries.firstOrNull()?.let { latest ->
-                        OpenUiRenderer(openUiLang = latest.aiResponse)
+
+                    state.studyMaterialSession?.let { session ->
+                        HorizontalDivider(color = c.border)
+                        Surface(
+                            color = c.sunk,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, c.border)
+                        ) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("Easy Explanation", fontWeight = FontWeight.Bold, color = c.accent, fontSize = 13.sp)
+                                    TextButton(onClick = { viewModel.clearStudyMaterialSession() }) {
+                                        Text("Clear", fontSize = 11.sp)
+                                    }
+                                }
+                                Text(session.simpleSummary, fontSize = 12.5.sp, lineHeight = 18.sp)
+                            }
+                        }
+
+                        val q = session.questions.getOrNull(session.currentQuestionIndex)
+                        if (q != null) {
+                            val attempt = session.attempts[q.id]
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Material Quiz Q${session.currentQuestionIndex + 1}/${session.questions.size}", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("⏱ ", fontSize = 12.sp)
+                                    FinmaRollingDigits(
+                                        text = if (attempt != null) "${attempt.durationSeconds}s" else "${viewModel.materialElapsedSeconds.collectAsState().value}s",
+                                        color = BankerGold,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
+                            Text(q.question, fontWeight = FontWeight.Medium, fontSize = 13.5.sp)
+                            q.options.forEachIndexed { idx, opt ->
+                                BrilliantSpringMcqOption(
+                                    optionIndex = idx,
+                                    optionText = opt,
+                                    chosenIndex = attempt?.selectedOption,
+                                    correctIndex = q.correctIndex,
+                                    onSelect = { viewModel.answerMaterialMcq(q, idx) }
+                                )
+                            }
+                            if (state.materialFeedback.isNotBlank()) {
+                                Text(state.materialFeedback, fontSize = 12.5.sp, color = c.accent)
+                            }
+                            Button(onClick = { viewModel.nextMaterialMcq() }) {
+                                Text("Next Material Question")
+                            }
+                        }
                     }
                 }
             }
         }
 
-        // Module 13: Mock Test AI Analysis with Real Media Inspection + Mistake Sheet Sync
+        // Feature #4: Meta-AI / Topper-Coach Style Mock Test Feedback
         item {
-            OpalCard {
+            val c = LocalBankerColors.current
+            OpalCard(glowAccent = c.gold) {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Mock Test AI Analysis", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Text("Mock Test AI Coach (Meta-AI Style)", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1036,50 +1255,163 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
                     OutlinedTextField(
                         value = mockTitle,
                         onValueChange = { mockTitle = it },
-                        label = { Text("Mock Name (e.g., IBPS PO Prelims Mock #4)") },
+                        label = { Text("Exam Name (e.g., IBPS Clerk Prelims Mock)") },
                         modifier = Modifier.fillMaxWidth()
                     )
-                    OutlinedButton(onClick = { mediaPicker.launch("*/*") }) {
+                    OutlinedButton(
+                        onClick = { mediaPicker.launch("*/*") },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Text(
-                            if (attachedMediaName.isBlank()) "Attach Screenshot / Screen Recording"
+                            if (attachedMediaName.isBlank()) "Attach Answer Key Screenshot / Screen Recording"
                             else "Attached: $attachedMediaName ($attachedMediaMeta)"
+                        )
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedTextField(
+                            value = totalQsInput,
+                            onValueChange = { totalQsInput = it.filter(Char::isDigit) },
+                            label = { Text("Total", fontSize = 11.sp) },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true
+                        )
+                        OutlinedTextField(
+                            value = attemptedQsInput,
+                            onValueChange = { attemptedQsInput = it.filter(Char::isDigit) },
+                            label = { Text("Att.", fontSize = 11.sp) },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true
+                        )
+                        OutlinedTextField(
+                            value = correctQsInput,
+                            onValueChange = { correctQsInput = it.filter(Char::isDigit) },
+                            label = { Text("Right", fontSize = 11.sp) },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true
+                        )
+                        OutlinedTextField(
+                            value = wrongQsInput,
+                            onValueChange = { wrongQsInput = it.filter(Char::isDigit) },
+                            label = { Text("Wrong", fontSize = 11.sp) },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true
                         )
                     }
                     OutlinedTextField(
                         value = mockNotes,
                         onValueChange = { mockNotes = it },
-                        label = { Text("Describe your wrong/skipped questions & time traps") },
-                        minLines = 3,
+                        label = { Text("Notes / skipped puzzle sets / time traps") },
+                        minLines = 2,
                         modifier = Modifier.fillMaxWidth()
                     )
                     if (state.mockValidationError.isNotBlank()) {
                         Text(state.mockValidationError, color = BankerDanger, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
-                    Button(onClick = {
-                        viewModel.analyzeMockTest(
-                            selectedPortal,
-                            selectedMockSubject,
-                            mockTitle,
-                            attachedMediaName,
-                            attachedMediaMeta,
-                            mockNotes
-                        )
-                        if (mockNotes.isNotBlank() || attachedMediaName.isNotBlank()) {
+                    Button(
+                        onClick = {
+                            viewModel.analyzeMockTest(
+                                portal = selectedPortal,
+                                subject = selectedMockSubject,
+                                examTitle = mockTitle,
+                                attachmentName = attachedMediaName,
+                                attachmentMeta = attachedMediaMeta,
+                                notes = mockNotes,
+                                attachmentUri = attachedMediaUri,
+                                totalQs = totalQsInput.toIntOrNull(),
+                                attemptedQs = attemptedQsInput.toIntOrNull(),
+                                correctQs = correctQsInput.toIntOrNull(),
+                                wrongQs = wrongQsInput.toIntOrNull()
+                            )
                             mockNotes = ""
                             attachedMediaName = ""
                             attachedMediaMeta = ""
-                        }
-                    }) {
-                        Text("Analyze Mock & Save to Mistake Sheet")
+                            attachedMediaUri = null
+                        },
+                        enabled = !state.isAnalyzingMock,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (state.isAnalyzingMock) "Analyzing Performance..." else "Get Detailed Coach Review & Log Mistakes")
                     }
                     state.mockReports.firstOrNull()?.let { report ->
-                        OpenUiRenderer(openUiLang = report.openUiLang)
+                        if (report.detailedCoachFeedback.isNotBlank()) {
+                            Surface(
+                                color = c.sunk,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, c.gold.copy(alpha = 0.4f))
+                            ) {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        "Coach Report · ${report.examTitle}",
+                                        fontWeight = FontWeight.Bold,
+                                        color = c.gold,
+                                        fontSize = 13.5.sp
+                                    )
+                                    Text(
+                                        report.detailedCoachFeedback,
+                                        fontSize = 12.5.sp,
+                                        lineHeight = 19.sp,
+                                        color = c.textPrimary
+                                    )
+                                }
+                            }
+                        } else if (report.openUiLang.isNotBlank()) {
+                            OpenUiRenderer(openUiLang = report.openUiLang)
+                        }
                     }
                 }
             }
         }
 
-        // Module 15: Personalized User Profile (Fully Persisted + Success Banner & Toast)
+        // Bug #5 Fix: Mood Journal with "Other Feelings" (description field shown ONLY when Other Feelings selected)
+        item {
+            OpalCard {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Mood Journal & AI Emotional Support", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Column {
+                        MoodType.entries.chunked(2).forEach { pair ->
+                            Row(Modifier.fillMaxWidth()) {
+                                pair.forEach { mood ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.weight(1f).clickable { selectedMood = mood }
+                                    ) {
+                                        RadioButton(
+                                            selected = selectedMood == mood,
+                                            onClick = { selectedMood = mood }
+                                        )
+                                        Text("${mood.emoji} ${mood.label}", fontSize = 13.sp)
+                                    }
+                                }
+                                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                    if (selectedMood == MoodType.OTHER) {
+                        OutlinedTextField(
+                            value = journalText,
+                            onValueChange = { if (it.length <= 10_000) journalText = it },
+                            label = { Text("Describe your feelings in detail (${journalText.length}/10,000)") },
+                            minLines = 3,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if (state.moodValidationError.isNotBlank()) {
+                        Text(state.moodValidationError, color = BankerDanger, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Button(onClick = {
+                        viewModel.submitMoodEntry(selectedMood, if (selectedMood == MoodType.OTHER) journalText else "")
+                        if (selectedMood == MoodType.OTHER && journalText.isNotBlank()) journalText = ""
+                    }) {
+                        Text("Get Empathetic AI Support")
+                    }
+                    state.moodEntries.firstOrNull()?.let { latest ->
+                        OpenUiRenderer(openUiLang = latest.aiResponse)
+                    }
+                }
+            }
+        }
+
+        // Personalized User Profile, In-App Updater & Backup
         item {
             OpalCard {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1099,7 +1431,7 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
                     OutlinedTextField(
                         value = apiKeyInput,
                         onValueChange = { apiKeyInput = it },
-                        label = { Text("Optional Gemini API Key (saved locally)") },
+                        label = { Text("Gemini API Key (unlocks live Vision & PDF/YouTube AI)") },
                         modifier = Modifier.fillMaxWidth()
                     )
                     Button(onClick = {
@@ -1168,11 +1500,11 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
                         Text(upd.errorMessage, fontSize = 12.sp, color = c.danger)
                     }
                     HorizontalDivider()
-                    Text("Backup & Restore Study Data", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = LocalBankerColors.current.accent)
+                    Text("Backup & Restore Study Data", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = c.accent)
                     Text(
-                        "Future upgrades from v0.7+ automatically preserve all your quizzes, streaks, roadmap & mistake sheet. You can also copy or restore a JSON backup anytime:",
+                        "All upgrades from v0.7+ automatically preserve your quizzes, streaks, roadmap & mistake sheet.",
                         fontSize = 11.sp,
-                        color = LocalBankerColors.current.textSecondary
+                        color = c.textSecondary
                     )
                     val clipboardManager = LocalClipboardManager.current
                     var restoreInput by remember { mutableStateOf("") }
@@ -1209,7 +1541,7 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
                     Text(
                         "${AppMetadata.APP_NAME} ${AppMetadata.VERSION} • Created by ${AppMetadata.CREATOR} (${AppMetadata.CREATION_DATE})",
                         fontSize = 12.sp,
-                        color = LocalBankerColors.current.textSecondary
+                        color = c.textSecondary
                     )
                 }
             }
