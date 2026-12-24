@@ -333,6 +333,7 @@ object AiCoachEngine {
             MoodType.TIRED -> "$focusSummary You've been pushing hard, $name. Switch to light revision from your Mistake Sheet, then rest guilt-free."
             MoodType.CONFIDENT -> "$focusSummary That confidence is earned, $name! Channel it into timed accuracy and zero-mistake revision."
             MoodType.ANXIOUS -> "$focusSummary Exam anxiety is completely normal, $name, and action dissolves it faster than overthinking."
+            MoodType.OTHER -> "$focusSummary Thank you for expressing exactly how you feel, $name. Every honest check-in helps you reset and keep moving forward."
         }
 
         val tag1 = detectedFocus.firstOrNull()?.split(" ")?.firstOrNull() ?: mood.label
