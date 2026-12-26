@@ -87,6 +87,7 @@ import com.sharmila.banker.model.DailyStreakPoint
 import com.sharmila.banker.model.PeriodStudyMetrics
 import com.sharmila.banker.model.StreakPeriod
 import com.sharmila.banker.ui.theme.LocalBankerColors
+import java.time.LocalDate
 import kotlin.math.roundToInt
 
 /**
@@ -446,7 +447,16 @@ fun FoldScrubbableStreakGraph(
 ) {
     val colors = LocalBankerColors.current
     var selectedIndex by remember(points) {
-        mutableIntStateOf(points.lastIndex.coerceAtLeast(0))
+        val today = LocalDate.now()
+        val todayIso = today.toString()
+        val exactIdx = points.indexOfFirst { it.dateIso == todayIso }
+        val resolved = when {
+            exactIdx >= 0 -> exactIdx
+            points.size == 4 && points.firstOrNull()?.dateIso?.startsWith(todayIso.take(7)) == true ->
+                ((today.dayOfMonth - 1) / 7).coerceIn(0, 3)
+            else -> points.lastIndex.coerceAtLeast(0)
+        }
+        mutableIntStateOf(resolved)
     }
     val safeIndex = selectedIndex.coerceIn(0, (points.lastIndex).coerceAtLeast(0))
     val selectedPt = points.getOrNull(safeIndex)
@@ -494,7 +504,7 @@ fun FoldScrubbableStreakGraph(
                             color = if (selectedPt.completedQuests > 0) colors.emerald else colors.textPrimary
                         )
                         Text(
-                            text = if (selectedPt.completedQuests == 1) "quest done" else "quests done",
+                            text = if (selectedPt.completedQuests == 1) "question done" else "questions done",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
                             color = colors.textSecondary
