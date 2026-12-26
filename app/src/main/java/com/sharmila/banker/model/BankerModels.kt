@@ -19,7 +19,19 @@ enum class Subject(val label: String, val shortLabel: String, val nextMainTopic:
     REASONING("Reasoning", "Reasoning", "Seating Arrangement & Floor Puzzles"),
     QUANT("Quantitative Aptitude", "Quant", "Data Interpretation & Caselets"),
     STATIC_GK("Static GK", "Static GK", "Banking Awareness & RBI Monetary Policy"),
-    CURRENT_AFFAIRS("Current Affairs", "Current", "Last 6 Months Financial & Economic Updates")
+    CURRENT_AFFAIRS("Current Affairs", "Current", "Last 6 Months Financial & Economic Updates");
+
+    companion object {
+        // Bug #2: English -> Quant -> Reasoning -> Static GK -> Current Affairs (last)
+        val dailyQuizOrder: List<Subject> = listOf(
+            ENGLISH, QUANT, REASONING, STATIC_GK, CURRENT_AFFAIRS
+        )
+
+        fun nextInQuizOrder(current: Subject): Subject? {
+            val idx = dailyQuizOrder.indexOf(current)
+            return if (idx in 0 until dailyQuizOrder.lastIndex) dailyQuizOrder[idx + 1] else null
+        }
+    }
 }
 
 enum class MoodType(val label: String, val emoji: String) {
@@ -32,10 +44,6 @@ enum class MoodType(val label: String, val emoji: String) {
     OTHER("Other Feelings", "✍️")
 }
 
-/**
- * Feature #5: Spaced Repetition intervals from Day 1 test date:
- * Day 2 (+1d), Day 4 (+3d), Day 7 (+6d), Day 14 (+13d), Day 30 (+29d).
- */
 enum class RevisionBucket(val label: String, val shortLabel: String, val offsetDaysFromDay1: Long) {
     DAY_2("Day 2 (Next Day)", "Day 2", 1L),
     DAY_4("Day 4 Revision", "Day 4", 3L),
@@ -70,6 +78,38 @@ enum class TimerMode(val label: String) {
     POMODORO_25("25-Min Timer"),
     STOPWATCH("Stopwatch")
 }
+
+enum class QuizDifficulty(val label: String) {
+    EASY("Easy"),
+    MEDIUM("Medium"),
+    HARD("Hard")
+}
+
+enum class QuizQuestionType(val label: String) {
+    MCQ("MCQ (4 Options)"),
+    TRUE_FALSE("True / False"),
+    FILL_BLANK("Fill in Blanks"),
+    ONE_WORD("One-Word Answer")
+}
+
+enum class FlashcardDeckType(val title: String, val subtitle: String, val shortLabel: String) {
+    QUANT_FORMULAS("Deck 1: Quant Formulas", "Squares 1-30, Cubes 1-20, SI/CI, Speed-Distance, % Tricks", "Quant Formulas"),
+    ENGLISH_VOCAB("Deck 2: English Vocab", "High-frequency exam words — Synonyms & Antonyms", "English Vocab"),
+    REASONING_RULES("Deck 3: Reasoning Rules", "Blood Relations, Direction Sense, Syllogism & Seating", "Reasoning Rules"),
+    GA_CURRENT_AFFAIRS("Deck 4: GA & Current Affairs", "RBI, Monetary Policy, Banking Awareness & Weekly CA", "GA / CA")
+}
+
+data class FlashcardItem(
+    val id: String = UUID.randomUUID().toString(),
+    val deck: FlashcardDeckType,
+    val front: String,
+    val back: String,
+    val cardStyle: String = "Q & A",
+    val aiDetailedNote: String = "",
+    val stage: Int = 0, // 0 = New/Wrong (Same session), 1 = Tomorrow (+1d), 2 = +3d, 3 = +7d
+    val nextReviewDateIso: String = LocalDate.now().toString(),
+    val wrongCount: Int = 0
+)
 
 data class DailyStreakPoint(
     val dayLabel: String,
@@ -106,7 +146,11 @@ data class McqQuestion(
     val options: List<String>,
     val correctIndex: Int,
     val explanation: String,
-    val topicTag: String
+    val topicTag: String,
+    val formula: String = "",
+    val stepByStep: String = "",
+    val questionType: QuizQuestionType = QuizQuestionType.MCQ,
+    val expectedTextAnswer: String = ""
 )
 
 data class McqAttemptRecord(
@@ -182,6 +226,8 @@ data class StudyMaterialSession(
     val subject: Subject,
     val simpleSummary: String,
     val questions: List<McqQuestion>,
+    val difficulty: QuizDifficulty = QuizDifficulty.MEDIUM,
+    val questionType: QuizQuestionType = QuizQuestionType.MCQ,
     val currentQuestionIndex: Int = 0,
     val attempts: Map<String, McqAttemptRecord> = emptyMap()
 )
