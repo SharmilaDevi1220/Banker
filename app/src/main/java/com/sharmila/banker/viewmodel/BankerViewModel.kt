@@ -42,15 +42,24 @@ data class BankerUiState(
     val showCelebrationBurst: Boolean = false,
     val moodEntries: List<MoodEntry> = emptyList(),
     val moodValidationError: String = "",
+    val hideMoodPreview: Boolean = false,
     val revisionQueue: List<RevisionItem> = emptyList(),
     val mistakeSheet: List<MistakeRecord> = emptyList(),
     val mockReports: List<MockTestReport> = emptyList(),
     val mockValidationError: String = "",
     val isAnalyzingMock: Boolean = false,
+    val hideMockPreview: Boolean = false,
     val studyMaterialSession: StudyMaterialSession? = null,
     val isAnalyzingMaterial: Boolean = false,
     val materialError: String = "",
     val materialFeedback: String = "",
+    val flashcards: List<FlashcardItem> = BankerRepository.initialFlashcards(),
+    val selectedFlashcardDeck: FlashcardDeckType = FlashcardDeckType.QUANT_FORMULAS,
+    val isGeneratingFlashcards: Boolean = false,
+    val flashcardError: String = "",
+    val flashcardStatusBanner: String = "",
+    val activeFlashcardExplanation: String = "",
+    val isExplainingFlashcard: Boolean = false,
     val profileSaveBanner: String = "",
     val timerMode: TimerMode = TimerMode.POMODORO_25,
     val timerSeconds: Long = 25 * 60L,
@@ -61,13 +70,32 @@ data class BankerUiState(
 
     fun todayAttempts(): Map<String, McqAttemptRecord> = mcqAttemptsByDate[todayIso()].orEmpty()
 
+    /** Bug #3: IDs answered on PREVIOUS days (never today) so today's 5 questions never repeat past days! */
+    fun pastAnsweredIds(): Set<String> {
+        val today = todayIso()
+        return mcqAttemptsByDate
+            .filterKeys { it != today }
+            .values
+            .flatMap { it.keys }
+            .toSet()
+    }
+
+    fun dailyMcqsForSubject(subject: Subject): List<McqQuestion> {
+        return BankerRepository.dailyMcqsForDate(
+            subject = subject,
+            date = LocalDate.now(),
+            pastAnsweredIds = pastAnsweredIds()
+        )
+    }
+
     fun currentStreakCount(): Int {
         var count = 0
         var cursor = LocalDate.now()
-        if ((dailyActivityByDate[cursor.toString()] ?: 0) == 0) {
+        val todayCount = mcqAttemptsByDate[cursor.toString()]?.size ?: 0
+        if (todayCount == 0) {
             cursor = cursor.minusDays(1)
         }
-        while ((dailyActivityByDate[cursor.toString()] ?: 0) > 0) {
+        while ((mcqAttemptsByDate[cursor.toString()]?.size ?: 0) > 0) {
             count++
             cursor = cursor.minusDays(1)
         }
@@ -137,6 +165,7 @@ data class BankerUiState(
         )
     }
 
+    /** Bug #10 Fix: Plot real Quiz/MCQ questions attempted per day (never inflated by Timer Start/Complete!). */
     fun streakPointsForSelectedPeriod(): List<DailyStreakPoint> {
         val today = LocalDate.now()
         val dayShortFmt = DateTimeFormatter.ofPattern("EEE")
@@ -151,7 +180,7 @@ data class BankerUiState(
                     DailyStreakPoint(
                         dayLabel = "${d.format(dayShortFmt)}\n${d.dayOfMonth}",
                         fullDateLabel = d.format(fullFmt),
-                        completedQuests = dailyActivityByDate[iso] ?: 0,
+                        completedQuests = mcqAttemptsByDate[iso]?.size ?: 0,
                         dateIso = iso
                     )
                 }
@@ -164,7 +193,7 @@ data class BankerUiState(
                     DailyStreakPoint(
                         dayLabel = "${d.format(dayShortFmt)}\n${d.dayOfMonth}",
                         fullDateLabel = d.format(fullFmt),
-                        completedQuests = dailyActivityByDate[iso] ?: 0,
+                        completedQuests = mcqAttemptsByDate[iso]?.size ?: 0,
                         dateIso = iso
                     )
                 }
@@ -182,7 +211,7 @@ data class BankerUiState(
             var sum = 0
             for (day in range) {
                 val iso = ym.atDay(day).toString()
-                sum += dailyActivityByDate[iso] ?: 0
+                sum += mcqAttemptsByDate[iso]?.size ?: 0
             }
             DailyStreakPoint(
                 dayLabel = "W${idx + 1}\n${range.first}-${range.last}",
@@ -236,7 +265,8 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
                 moodEntries = saved.moodEntries,
                 revisionQueue = saved.revisionQueue,
                 mistakeSheet = saved.mistakeSheet,
-                mockReports = saved.mockReports
+                mockReports = saved.mockReports,
+                flashcards = saved.flashcards
             )
         )
         uiState = _uiState.asStateFlow()
@@ -255,17 +285,12 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
             moodEntries = state.moodEntries,
             revisionQueue = state.revisionQueue,
             mistakeSheet = state.mistakeSheet,
-            mockReports = state.mockReports
+            mockReports = state.mockReports,
+            flashcards = state.flashcards
         )
         viewModelScope.launch(Dispatchers.IO) {
             storage.save(snapshot)
         }
-    }
-
-    private fun incrementTodayActivity(map: Map<String, Int>, delta: Int = 1): Map<String, Int> {
-        val today = LocalDate.now().toString()
-        val current = map[today] ?: 0
-        return map + (today to (current + delta))
     }
 
     private fun incrementTodayStudySeconds(map: Map<String, Long>, deltaSec: Long): Map<String, Long> {
@@ -288,7 +313,6 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    /** Bug #1 Fix: Quiz timer only begins after user explicitly taps Start Quiz. */
     fun startDailyQuiz(subject: Subject) {
         _uiState.update {
             it.copy(
@@ -312,7 +336,7 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
                 val st = _uiState.value
                 val subj = st.selectedSubject
                 if (!st.startedQuizSubjects.contains(subj)) break
-                val mcqs = BankerRepository.dailyMcqsForDate(subj)
+                val mcqs = st.dailyMcqsForSubject(subj)
                 val idx = st.mcqIndexBySubject[subj] ?: 0
                 val q = mcqs.getOrNull(idx)
                 val alreadyAnswered = q != null && st.todayAttempts().containsKey(q.id)
@@ -387,7 +411,6 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
         updateProfile(p.aspirantName, p.targetExam, hour, minute, p.geminiApiKey)
     }
 
-    /** Bug #5 Fix: Only require detailed text when MoodType.OTHER is chosen. */
     fun submitMoodEntry(mood: MoodType, journalText: String) {
         val trimmed = journalText.trim().take(10_000)
         if (mood == MoodType.OTHER && trimmed.isBlank()) {
@@ -403,11 +426,20 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { state ->
             val next = state.copy(
                 moodEntries = listOf(entry) + state.moodEntries,
-                moodValidationError = ""
+                moodValidationError = "",
+                hideMoodPreview = false
             )
             persist(next)
             next
         }
+    }
+
+    fun refreshMoodSection() {
+        _uiState.update { it.copy(moodValidationError = "", hideMoodPreview = true) }
+    }
+
+    fun refreshMockSection() {
+        _uiState.update { it.copy(mockValidationError = "", hideMockPreview = true) }
     }
 
     fun answerDailyMcq(question: McqQuestion, selectedOption: Int) {
@@ -419,7 +451,7 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
         val name = state.profile.aspirantName
         val isCorrect = selectedOption == question.correctIndex
         val duration = _mcqElapsedSeconds.value.coerceAtLeast(1L)
-        val subjectQuestions = BankerRepository.dailyMcqsForDate(question.subject)
+        val subjectQuestions = state.dailyMcqsForSubject(question.subject)
 
         val record = McqAttemptRecord(
             questionId = question.id,
@@ -437,14 +469,9 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
         val burst = celebratoryEmojis[answeredCount % celebratoryEmojis.size]
 
         val feedback = if (isCorrect) {
-            val base = "$burst Brilliant work, $name! Correct in ${duration}s! ${question.explanation}"
-            if (answeredCount == subjectQuestions.size) {
-                "$base\n\n🏆 All 5 daily ${question.subject.label} MCQs complete for today! Next recommended topic: ${question.subject.nextMainTopic}. Fresh questions unlock tomorrow!"
-            } else {
-                base
-            }
+            "$burst Brilliant work, $name! Correct in ${duration}s! ${question.explanation}"
         } else {
-            "Keep going, $name (${duration}s) — mistakes build exam memory! Correct answer: '${question.options[question.correctIndex]}'. ${question.explanation}\nSaved to your Mistake Sheet & Day 2 -> Day 4 -> Day 7 -> Day 14 -> Day 30 Spaced Revision!"
+            "Keep going, $name (${duration}s) — mistakes build exam memory! Correct answer: '${question.options[question.correctIndex]}'. ${question.explanation}\nSaved to your Mistake Sheet & Day 2 -> Day 4 -> Day 7 -> Day 14 -> Day 30 Revision!"
         }
 
         var updatedRevision = state.revisionQueue
@@ -478,7 +505,6 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
                 showCelebrationBurst = isCorrect,
                 revisionQueue = updatedRevision,
                 mistakeSheet = updatedMistakes,
-                dailyActivityByDate = incrementTodayActivity(st.dailyActivityByDate, 1),
                 studySecondsByDate = incrementTodayStudySeconds(st.studySecondsByDate, duration)
             )
             persist(next)
@@ -486,11 +512,25 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun nextMcq(subject: Subject) {
-        val total = BankerRepository.dailyMcqsForDate(subject).size.coerceAtLeast(1)
+    /** Bug #2: Previous & Next question navigation */
+    fun prevMcq(subject: Subject) {
         _uiState.update { state ->
             val current = state.mcqIndexBySubject[subject] ?: 0
-            val next = (current + 1) % total
+            val prev = (current - 1).coerceAtLeast(0)
+            state.copy(
+                mcqIndexBySubject = state.mcqIndexBySubject + (subject to prev),
+                mcqFeedback = "",
+                showCelebrationBurst = false
+            )
+        }
+        startMcqQuestionTimer()
+    }
+
+    fun nextMcq(subject: Subject) {
+        val total = _uiState.value.dailyMcqsForSubject(subject).size.coerceAtLeast(1)
+        _uiState.update { state ->
+            val current = state.mcqIndexBySubject[subject] ?: 0
+            val next = (current + 1).coerceAtMost(total - 1)
             state.copy(
                 mcqIndexBySubject = state.mcqIndexBySubject + (subject to next),
                 mcqFeedback = "",
@@ -500,16 +540,39 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
         startMcqQuestionTimer()
     }
 
-    /** Feature #3: Study Material AI (PDF / Word / Google Sheet / YouTube) */
+    fun goToNextQuizSection(current: Subject): Boolean {
+        val nextSubject = Subject.nextInQuizOrder(current) ?: return false
+        _uiState.update {
+            it.copy(
+                selectedSubject = nextSubject,
+                mcqIndexBySubject = it.mcqIndexBySubject + (nextSubject to 0),
+                mcqFeedback = "",
+                showCelebrationBurst = false
+            )
+        }
+        if (_uiState.value.startedQuizSubjects.contains(nextSubject)) {
+            startMcqQuestionTimer()
+        } else {
+            mcqTimerJob?.cancel()
+            mcqTimerJob = null
+            _mcqElapsedSeconds.value = 0L
+        }
+        return true
+    }
+
+    /** Feature #3: Upgraded AI Tutor (5/10/20/30 Qs, Easy/Med/Hard, MCQ/TF/Fill/One-Word) */
     fun analyzeStudyMaterial(
         subject: Subject,
         sourceLabel: String,
         sourceType: String,
         linkOrNotes: String,
-        fileUri: Uri?
+        fileUri: Uri?,
+        questionCount: Int = 5,
+        difficulty: QuizDifficulty = QuizDifficulty.MEDIUM,
+        questionType: QuizQuestionType = QuizQuestionType.MCQ
     ) {
         if (sourceLabel.isBlank() && linkOrNotes.isBlank() && fileUri == null) {
-            _uiState.update { it.copy(materialError = "Attach a PDF/Word file or paste a Google Sheet / YouTube link first.") }
+            _uiState.update { it.copy(materialError = "Attach a PDF/Word file, paste a YouTube link, or enter your notes first.") }
             return
         }
         val cleanLabel = sourceLabel.ifBlank { linkOrNotes.trim().take(48) }
@@ -524,14 +587,19 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
                 sourceLabel = cleanLabel,
                 sourceType = sourceType,
                 linkOrNotes = linkOrNotes.trim(),
-                fileUri = fileUri
+                fileUri = fileUri,
+                questionCount = questionCount,
+                difficulty = difficulty,
+                questionType = questionType
             )
             val session = StudyMaterialSession(
                 sourceLabel = cleanLabel,
                 sourceType = sourceType,
                 subject = subject,
                 simpleSummary = result.simpleSummary,
-                questions = result.questions
+                questions = result.questions,
+                difficulty = difficulty,
+                questionType = questionType
             )
             _uiState.update {
                 it.copy(
@@ -546,12 +614,42 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun answerMaterialMcq(question: McqQuestion, selectedOption: Int) {
+        recordMaterialAnswer(
+            question = question,
+            selectedOption = selectedOption,
+            isCorrect = selectedOption == question.correctIndex,
+            userAnswerDisplay = question.options.getOrElse(selectedOption) { "N/A" },
+            correctAnswerDisplay = question.options.getOrElse(question.correctIndex) { question.expectedTextAnswer }
+        )
+    }
+
+    fun answerMaterialTextQuestion(question: McqQuestion, userAnswer: String) {
+        val clean = userAnswer.trim()
+        if (clean.isBlank()) return
+        val expected = question.expectedTextAnswer.trim()
+        val isCorrect = clean.equals(expected, ignoreCase = true) ||
+            (expected.length >= 4 && clean.contains(expected, ignoreCase = true))
+        recordMaterialAnswer(
+            question = question,
+            selectedOption = if (isCorrect) 0 else -1,
+            isCorrect = isCorrect,
+            userAnswerDisplay = clean,
+            correctAnswerDisplay = expected
+        )
+    }
+
+    private fun recordMaterialAnswer(
+        question: McqQuestion,
+        selectedOption: Int,
+        isCorrect: Boolean,
+        userAnswerDisplay: String,
+        correctAnswerDisplay: String
+    ) {
         val state = _uiState.value
         val session = state.studyMaterialSession ?: return
         if (session.attempts.containsKey(question.id)) return
 
         val today = state.todayIso()
-        val isCorrect = selectedOption == question.correctIndex
         val duration = _materialElapsedSeconds.value.coerceAtLeast(1L)
         val record = McqAttemptRecord(
             questionId = question.id,
@@ -562,16 +660,15 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
             dateIso = today
         )
         val updatedSession = session.copy(attempts = session.attempts + (question.id to record))
-
         val existingToday = state.mcqAttemptsByDate[today].orEmpty()
         val updatedAttemptsByDate = state.mcqAttemptsByDate + (today to (existingToday + (question.id to record)))
 
         var updatedRevision = state.revisionQueue
         var updatedMistakes = state.mistakeSheet
         val feedback = if (isCorrect) {
-            "🎉 Spot on in ${duration}s! ${question.explanation}"
+            "🎉 Correct in ${duration}s! Answer: $correctAnswerDisplay\nWhy: ${question.explanation}"
         } else {
-            if (updatedRevision.none { it.question.id == question.id && !it.mastered }) {
+            if (question.options.size >= 2 && updatedRevision.none { it.question.id == question.id && !it.mastered }) {
                 updatedRevision = updatedRevision + RevisionItem(
                     question = question,
                     bucket = RevisionBucket.DAY_2,
@@ -583,14 +680,14 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
             updatedMistakes = listOf(
                 MistakeRecord(
                     subject = question.subject,
-                    source = "${session.sourceType}: ${session.sourceLabel.take(28)}",
+                    source = "AI Tutor (${session.sourceType})",
                     title = "${question.topicTag}: ${question.question.take(70)}",
-                    mistakeDetail = "You picked '${question.options.getOrElse(selectedOption) { "N/A" }}' in ${duration}s.",
-                    correctionNote = "Correct: '${question.options[question.correctIndex]}' — ${question.explanation}",
+                    mistakeDetail = "Your answer: '$userAnswerDisplay' (${duration}s)",
+                    correctionNote = "Correct: '$correctAnswerDisplay' — ${question.explanation}",
                     dateIso = today
                 )
             ) + updatedMistakes
-            "Answered in ${duration}s — logged to Mistake Sheet & Day 2/4/7/14/30 Revision.\nCorrect: '${question.options[question.correctIndex]}'\nDetail: ${question.explanation}"
+            "❌ Wrong (${duration}s) — Logged to Mistake Sheet & Revision.\nCorrect Answer: $correctAnswerDisplay\nWhy: ${question.explanation}"
         }
 
         _uiState.update { st ->
@@ -600,12 +697,24 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
                 mcqAttemptsByDate = updatedAttemptsByDate,
                 revisionQueue = updatedRevision,
                 mistakeSheet = updatedMistakes,
-                dailyActivityByDate = incrementTodayActivity(st.dailyActivityByDate, 1),
                 studySecondsByDate = incrementTodayStudySeconds(st.studySecondsByDate, duration)
             )
             persist(next)
             next
         }
+    }
+
+    fun prevMaterialMcq() {
+        val session = _uiState.value.studyMaterialSession ?: return
+        if (session.questions.isEmpty()) return
+        val prevIdx = (session.currentQuestionIndex - 1).coerceAtLeast(0)
+        _uiState.update {
+            it.copy(
+                studyMaterialSession = session.copy(currentQuestionIndex = prevIdx),
+                materialFeedback = ""
+            )
+        }
+        startMaterialMcqTimer()
     }
 
     fun nextMaterialMcq() {
@@ -628,6 +737,114 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(studyMaterialSession = null, materialFeedback = "", materialError = "") }
     }
 
+    /** Feature #4: AI Flashcard Maker + 4 Fixed Decks + Spaced Repetition */
+    fun selectFlashcardDeck(deck: FlashcardDeckType) {
+        _uiState.update {
+            it.copy(selectedFlashcardDeck = deck, activeFlashcardExplanation = "", flashcardStatusBanner = "")
+        }
+    }
+
+    fun generateFlashcards(
+        deck: FlashcardDeckType,
+        sourceLabel: String,
+        notesOrLink: String,
+        fileUri: Uri?,
+        cardCount: Int,
+        difficulty: QuizDifficulty,
+        language: String,
+        cardStyle: String,
+        customPrompt: String
+    ) {
+        if (sourceLabel.isBlank() && notesOrLink.isBlank() && fileUri == null) {
+            _uiState.update { it.copy(flashcardError = "Attach a file/photo, paste a link, or enter a topic/notes first.") }
+            return
+        }
+        _uiState.update { it.copy(isGeneratingFlashcards = true, flashcardError = "", flashcardStatusBanner = "") }
+        viewModelScope.launch {
+            val st = _uiState.value
+            val created = GeminiApiClient.generateFlashcards(
+                context = getApplication<Application>().applicationContext,
+                apiKey = st.profile.geminiApiKey,
+                deck = deck,
+                sourceLabel = sourceLabel,
+                notesOrLink = notesOrLink,
+                fileUri = fileUri,
+                cardCount = cardCount,
+                difficulty = difficulty,
+                language = language,
+                cardStyle = cardStyle,
+                customPrompt = customPrompt
+            )
+            _uiState.update { state ->
+                val next = state.copy(
+                    isGeneratingFlashcards = false,
+                    selectedFlashcardDeck = deck,
+                    flashcards = created + state.flashcards,
+                    flashcardStatusBanner = "✅ Added ${created.size} new card(s) to ${deck.title}! Tap Study Mode below."
+                )
+                persist(next)
+                next
+            }
+        }
+    }
+
+    /** Spaced Repetition: Wrong -> stays in SAME session immediately; Right -> Tomorrow (+1d) -> +3d -> +7d */
+    fun rateFlashcard(cardId: String, isRight: Boolean) {
+        val today = LocalDate.now()
+        _uiState.update { state ->
+            val target = state.flashcards.firstOrNull { it.id == cardId } ?: return@update state
+            val others = state.flashcards.filterNot { it.id == cardId }
+            val updatedCard = if (isRight) {
+                val nextStage = (target.stage + 1).coerceAtMost(3)
+                val gapDays = when (nextStage) {
+                    1 -> 1L  // Tomorrow
+                    2 -> 3L  // After 3 days
+                    else -> 7L // After 7 days
+                }
+                target.copy(
+                    stage = nextStage,
+                    nextReviewDateIso = today.plusDays(gapDays).toString()
+                )
+            } else {
+                // Wrong -> stays due TODAY and moves right back into the same session queue!
+                target.copy(
+                    stage = 0,
+                    wrongCount = target.wrongCount + 1,
+                    nextReviewDateIso = today.toString()
+                )
+            }
+            val banner = if (isRight) {
+                val gapLabel = when (updatedCard.stage) {
+                    1 -> "Tomorrow"
+                    2 -> "in 3 days"
+                    else -> "in 7 days"
+                }
+                "✅ Nice recall! Next review scheduled $gapLabel (${updatedCard.nextReviewDateIso})."
+            } else {
+                "🔁 Marked Wrong — this card will come back again in this same session!"
+            }
+            val next = state.copy(
+                flashcards = others + updatedCard,
+                activeFlashcardExplanation = "",
+                flashcardStatusBanner = banner
+            )
+            persist(next)
+            next
+        }
+    }
+
+    fun analyzeFlashcardWithAi(card: FlashcardItem) {
+        _uiState.update { it.copy(isExplainingFlashcard = true, activeFlashcardExplanation = "") }
+        viewModelScope.launch {
+            val explanation = GeminiApiClient.explainFlashcard(_uiState.value.profile.geminiApiKey, card)
+            _uiState.update { it.copy(isExplainingFlashcard = false, activeFlashcardExplanation = explanation) }
+        }
+    }
+
+    fun refreshFlashcardSection() {
+        _uiState.update { it.copy(flashcardError = "", flashcardStatusBanner = "", activeFlashcardExplanation = "") }
+    }
+
     fun addDynamicTopic(subject: Subject, title: String, startIso: String, endIso: String) {
         if (title.isBlank()) return
         val newTopic = StudyTopic(
@@ -643,19 +860,39 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /** Bug #7: Edit & Delete Concept Learning Topics */
+    fun editTopic(topicId: String, newTitle: String, newTargetEndIso: String) {
+        if (newTitle.isBlank()) return
+        _uiState.update { state ->
+            val updated = state.topics.map { t ->
+                if (t.id == topicId) t.copy(
+                    title = newTitle.trim(),
+                    targetEndDateIso = newTargetEndIso.ifBlank { t.targetEndDateIso }
+                ) else t
+            }
+            val next = state.copy(topics = updated)
+            persist(next)
+            next
+        }
+    }
+
+    fun deleteTopic(topicId: String) {
+        _uiState.update { state ->
+            val next = state.copy(
+                topics = state.topics.filterNot { it.id == topicId },
+                activeTopicIdForTimer = if (state.activeTopicIdForTimer == topicId) null else state.activeTopicIdForTimer
+            )
+            persist(next)
+            next
+        }
+    }
+
     fun toggleTopicComplete(topicId: String) {
         _uiState.update { state ->
-            var becameCompleted = false
             val updated = state.topics.map { topic ->
-                if (topic.id == topicId) {
-                    becameCompleted = !topic.isCompleted
-                    topic.copy(isCompleted = !topic.isCompleted)
-                } else topic
+                if (topic.id == topicId) topic.copy(isCompleted = !topic.isCompleted) else topic
             }
-            val next = state.copy(
-                topics = updated,
-                dailyActivityByDate = if (becameCompleted) incrementTodayActivity(state.dailyActivityByDate, 1) else state.dailyActivityByDate
-            )
+            val next = state.copy(topics = updated)
             persist(next)
             next
         }
@@ -677,7 +914,7 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    /** Feature #5: Spaced Repetition Day 2 -> Day 4 -> Day 7 -> Day 14 -> Day 30 -> Mastered */
+    /** Bug #5 Fix: Correct -> advances to Day 4/7/14/30; Wrong -> stays in TODAY's queue to re-appear until understood & answered right! */
     fun attemptRevisionItem(item: RevisionItem, selectedOption: Int): String {
         val name = _uiState.value.profile.aspirantName
         val isCorrect = selectedOption == item.question.correctIndex
@@ -698,27 +935,25 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
                     remaining + item.copy(mastered = true)
                 }
             } else {
+                // Re-queues in the SAME bucket (today) until user understands & marks correct!
                 remaining + item.copy(wrongAttempts = item.wrongAttempts + 1, mastered = false)
             }
-            val next = state.copy(
-                revisionQueue = newQueue,
-                dailyActivityByDate = if (isCorrect) incrementTodayActivity(state.dailyActivityByDate, 1) else state.dailyActivityByDate
-            )
+            val next = state.copy(revisionQueue = newQueue)
             persist(next)
             next
         }
         return if (isCorrect) {
             if (nextStage != null) {
-                "🎉 Cleared ${item.bucket.shortLabel}, $name! Next spaced revision: ${nextStage.label} ($nextDueIso).\n${item.question.explanation}"
+                "🎉 Correct, $name! Moved from ${item.bucket.shortLabel} → ${nextStage.label} ($nextDueIso).\n${item.question.explanation}"
             } else {
-                "🏆 30-Day Mastery Complete, $name! Permanently locked in memory.\n${item.question.explanation}"
+                "🏆 30-Day Mastery Complete, $name!\n${item.question.explanation}"
             }
         } else {
-            "Stays in ${item.bucket.shortLabel} for retry! Review carefully:\nCorrect: '${item.question.options[item.question.correctIndex]}'\n${item.question.explanation}"
+            "❌ Incorrect — this question stays in ${item.bucket.shortLabel} and will re-appear until you master it!\nCorrect Answer: '${item.question.options[item.question.correctIndex]}'\nExplanation: ${item.question.explanation}"
         }
     }
 
-    /** Feature #4: Meta-AI / Topper-Coach Mock Test Analysis */
+    /** Bug #6 & #8 Fix: Unique analysis per attachment; NEVER pollute Revision queue with mock meta-questions! */
     fun analyzeMockTest(
         portal: MockPortal,
         subject: Subject,
@@ -738,7 +973,7 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
             }
             return
         }
-        _uiState.update { it.copy(isAnalyzingMock = true, mockValidationError = "") }
+        _uiState.update { it.copy(isAnalyzingMock = true, mockValidationError = "", hideMockPreview = false) }
 
         viewModelScope.launch {
             val st = _uiState.value
@@ -777,35 +1012,13 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
                 dateIso = today
             )
 
-            val mockRevisionQ = McqQuestion(
-                id = "mock_${report.id.take(8)}",
-                subject = subject,
-                question = "[${portal.label} Mock Review — ${report.examTitle}] What is your #1 golden rule to fix '${coachResult.repeatedMistakes.firstOrNull().orEmpty().take(72)}'?",
-                options = listOf(
-                    coachResult.nextSteps.firstOrNull() ?: "Scan tough Puzzle/DI for 1 min, mark for review, sweep easy Qs first",
-                    "Skip reviewing wrong mock questions and jump straight to the next mock",
-                    "Leave full sets blank without returning in the last 5 minutes",
-                    "Ignore accuracy and blindly guess all 100 questions"
-                ),
-                correctIndex = 0,
-                explanation = coachResult.nextSteps.joinToString(" "),
-                topicTag = "${portal.label} Mock Coach"
-            )
-
             _uiState.update { state ->
                 val next = state.copy(
                     isAnalyzingMock = false,
                     mockReports = listOf(report) + state.mockReports,
                     mockValidationError = "",
-                    mistakeSheet = listOf(newMistake) + state.mistakeSheet,
-                    revisionQueue = state.revisionQueue + RevisionItem(
-                        question = mockRevisionQ,
-                        bucket = RevisionBucket.DAY_2,
-                        wrongAttempts = 1,
-                        addedDateIso = today,
-                        nextReviewDateIso = LocalDate.now().plusDays(1L).toString()
-                    ),
-                    dailyActivityByDate = incrementTodayActivity(state.dailyActivityByDate, 1)
+                    hideMockPreview = false,
+                    mistakeSheet = listOf(newMistake) + state.mistakeSheet
                 )
                 persist(next)
                 next
@@ -835,11 +1048,25 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(activeTopicIdForTimer = topicId) }
     }
 
-    /** Feature #6: Called when user taps "Yes" on "Would you like to complete the concept first?" */
     fun startFocusTimerImmediately() {
         if (!_uiState.value.isTimerRunning) {
             toggleTimerRunning()
         }
+    }
+
+    /** Feature #1: Start a 10-minute concept timer attached to the first incomplete topic */
+    fun startTenMinuteConceptSession() {
+        stopTimerJob()
+        val firstTopic = _uiState.value.topics.firstOrNull { !it.isCompleted }
+        _uiState.update {
+            it.copy(
+                timerMode = TimerMode.POMODORO_25,
+                timerSeconds = 10 * 60L,
+                activeTopicIdForTimer = firstTopic?.id ?: it.activeTopicIdForTimer,
+                isTimerRunning = false
+            )
+        }
+        toggleTimerRunning()
     }
 
     fun toggleTimerRunning() {
@@ -877,6 +1104,7 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /** Bug #10 Fix: Completing a timer logs study seconds ONLY — never inflates quiz/question counts! */
     fun completeTimerSession(extraSeconds: Long = 0L) {
         stopTimerJob()
         _uiState.update { state ->
@@ -892,7 +1120,6 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
                 isTimerRunning = false,
                 timerSeconds = if (state.timerMode == TimerMode.POMODORO_25) 25 * 60L else 0L,
                 topics = updatedTopics,
-                dailyActivityByDate = incrementTodayActivity(state.dailyActivityByDate, 1),
                 studySecondsByDate = incrementTodayStudySeconds(state.studySecondsByDate, extraSeconds)
             )
             persist(next)
@@ -917,7 +1144,8 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
                 moodEntries = s.moodEntries,
                 revisionQueue = s.revisionQueue,
                 mistakeSheet = s.mistakeSheet,
-                mockReports = s.mockReports
+                mockReports = s.mockReports,
+                flashcards = s.flashcards
             )
         )
     }
@@ -937,7 +1165,8 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
                 revisionQueue = restored.revisionQueue,
                 mistakeSheet = restored.mistakeSheet,
                 mockReports = restored.mockReports,
-                profileSaveBanner = "Study backup restored successfully! All quizzes, streaks & mistakes loaded."
+                flashcards = restored.flashcards,
+                profileSaveBanner = "Study backup restored successfully! All quizzes, flashcards, streaks & mistakes loaded."
             )
         }
         return true
