@@ -14,7 +14,8 @@ data class PersistedBankerData(
     val moodEntries: List<MoodEntry> = emptyList(),
     val revisionQueue: List<RevisionItem> = emptyList(),
     val mistakeSheet: List<MistakeRecord> = emptyList(),
-    val mockReports: List<MockTestReport> = emptyList()
+    val mockReports: List<MockTestReport> = emptyList(),
+    val flashcards: List<FlashcardItem> = BankerRepository.initialFlashcards()
 )
 
 class BankerStorage(context: Context) {
@@ -25,9 +26,17 @@ class BankerStorage(context: Context) {
     private fun sanitize(raw: PersistedBankerData?): PersistedBankerData {
         if (raw == null) return PersistedBankerData()
         val safeProfile = raw.profile ?: UserProfile()
+        // Bug #6: Remove any legacy mock-analysis meta-questions so only topic questions appear in Revision
         val safeQueue = (raw.revisionQueue ?: emptyList()).mapNotNull { item ->
             if (item == null || item.question == null) null
+            else if (item.question.id.startsWith("mock_")) null
             else item.copy(
+                question = item.question.copy(
+                    formula = item.question.formula ?: "",
+                    stepByStep = item.question.stepByStep ?: "",
+                    questionType = item.question.questionType ?: QuizQuestionType.MCQ,
+                    expectedTextAnswer = item.question.expectedTextAnswer ?: ""
+                ),
                 bucket = item.bucket ?: RevisionBucket.DAY_2,
                 addedDateIso = item.addedDateIso ?: LocalDate.now().toString(),
                 nextReviewDateIso = item.nextReviewDateIso ?: LocalDate.now().plusDays(1L).toString()
@@ -40,6 +49,16 @@ class BankerStorage(context: Context) {
                 openUiLang = r.openUiLang ?: ""
             )
         }
+        val safeCards = (raw.flashcards ?: emptyList()).mapNotNull { c ->
+            if (c == null || c.front == null || c.back == null) null
+            else c.copy(
+                deck = c.deck ?: FlashcardDeckType.QUANT_FORMULAS,
+                cardStyle = c.cardStyle ?: "Q & A",
+                aiDetailedNote = c.aiDetailedNote ?: "",
+                nextReviewDateIso = c.nextReviewDateIso ?: LocalDate.now().toString()
+            )
+        }.ifEmpty { BankerRepository.initialFlashcards() }
+
         return PersistedBankerData(
             profile = safeProfile.copy(
                 aspirantName = safeProfile.aspirantName ?: "Sharmila Devi",
@@ -53,7 +72,8 @@ class BankerStorage(context: Context) {
             moodEntries = raw.moodEntries ?: emptyList(),
             revisionQueue = safeQueue,
             mistakeSheet = raw.mistakeSheet ?: emptyList(),
-            mockReports = safeReports
+            mockReports = safeReports,
+            flashcards = safeCards
         )
     }
 
