@@ -406,6 +406,25 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
+    fun testGeminiApiKey(apiKeyInput: String) {
+        val keyToTest = apiKeyInput.trim().ifBlank { _uiState.value.profile.geminiApiKey }
+        if (keyToTest.isBlank()) {
+            _uiState.update { it.copy(profileSaveBanner = "⚠️ Paste your Gemini AI Studio API key first.") }
+            return
+        }
+        _uiState.update { it.copy(profileSaveBanner = "Testing Gemini API key...") }
+        viewModelScope.launch {
+            val res = GeminiApiClient.testApiKey(keyToTest)
+            _uiState.update {
+                it.copy(
+                    profileSaveBanner = res.getOrElse { err ->
+                        "❌ API Key Test Failed: ${err.message ?: "Check key & internet"}"
+                    }
+                )
+            }
+        }
+    }
+
     fun updateMotivationTime(hour: Int, minute: Int) {
         val p = _uiState.value.profile
         updateProfile(p.aspirantName, p.targetExam, hour, minute, p.geminiApiKey)
