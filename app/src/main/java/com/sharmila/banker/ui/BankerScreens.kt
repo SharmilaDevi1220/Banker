@@ -101,6 +101,10 @@ fun BankerApp(
     // Feature #1: All-daily-quizzes-completed popup (0=none, 1=10min concept?, 2=15s warning "Success is going far")
     var allDonePopupStep by remember { mutableIntStateOf(0) }
 
+    // v1.6: Global In-App Auto-Update Modal Popup
+    val globalUpdateState by viewModel.updateState.collectAsState()
+    var dismissedUpdateTag by remember { mutableStateOf("") }
+
     LaunchedEffect(activeTab) {
         viewModel.setStudyTabActive(activeTab == BankerTab.STUDY)
         if (activeTab == BankerTab.STUDY && !hasAnsweredConceptPrompt) {
@@ -192,6 +196,83 @@ fun BankerApp(
                 BankerTab.AI_HUB -> AiMoodMockProfileScreen(state, viewModel, onInstallDownloadedApk)
             }
         }
+    }
+
+    // v1.6 Global Auto-Update Popup Dialog (shows over any tab when a newer GitHub Release exists)
+    val availableUpdate = globalUpdateState.updateInfo
+    if (availableUpdate != null && dismissedUpdateTag != availableUpdate.latestTag && conceptPopupStep == 0 && allDonePopupStep == 0) {
+        AlertDialog(
+            onDismissRequest = {
+                if (!globalUpdateState.isDownloading) {
+                    dismissedUpdateTag = availableUpdate.latestTag
+                }
+            },
+            title = {
+                Text(
+                    "🚀 Update Available · ${availableUpdate.latestTag}",
+                    fontWeight = FontWeight.Bold,
+                    color = BankerEmerald
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        availableUpdate.releaseName,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                        color = colors.textPrimary
+                    )
+                    if (availableUpdate.releaseNotes.isNotBlank()) {
+                        Text(
+                            availableUpdate.releaseNotes,
+                            fontSize = 12.sp,
+                            color = colors.textSecondary,
+                            maxLines = 5
+                        )
+                    } else {
+                        Text(
+                            "A newer version of Banker is ready to download and install. All your study data stays intact.",
+                            fontSize = 12.5.sp,
+                            color = colors.textSecondary
+                        )
+                    }
+                    if (globalUpdateState.isDownloading) {
+                        LinearProgressIndicator(
+                            progress = { globalUpdateState.downloadProgress / 100f },
+                            modifier = Modifier.fillMaxWidth().height(6.dp),
+                            color = BankerEmerald
+                        )
+                        Text(
+                            "Downloading ${availableUpdate.apkFileName} (${globalUpdateState.downloadProgress}%)...",
+                            fontSize = 11.5.sp,
+                            color = BankerEmerald
+                        )
+                    }
+                    if (globalUpdateState.errorMessage.isNotBlank()) {
+                        Text(globalUpdateState.errorMessage, fontSize = 11.5.sp, color = BankerDanger)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { viewModel.downloadLatestUpdate(onInstallDownloadedApk) },
+                    enabled = !globalUpdateState.isDownloading,
+                    colors = ButtonDefaults.buttonColors(containerColor = BankerEmerald)
+                ) {
+                    Text(
+                        if (globalUpdateState.isDownloading) "${globalUpdateState.downloadProgress}%" else "Install ${availableUpdate.latestTag}",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                if (!globalUpdateState.isDownloading) {
+                    OutlinedButton(onClick = { dismissedUpdateTag = availableUpdate.latestTag }) {
+                        Text("Later")
+                    }
+                }
+            }
+        )
     }
 
     // Concept-First 3-Step Accountability Popup
