@@ -98,6 +98,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        viewModel.checkForAppUpdateOnResume()
         val pendingSec = pendingFloatingSeconds
         if (pendingSec != null && Settings.canDrawOverlays(this)) {
             pendingFloatingSeconds = null
