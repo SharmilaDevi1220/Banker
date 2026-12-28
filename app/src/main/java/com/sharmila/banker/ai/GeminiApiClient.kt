@@ -34,10 +34,68 @@ data class CoachMockAnalysisResult(
 
 object GeminiApiClient {
     private val MODEL_CHAIN = listOf(
-        "gemini-2.5-flash",
-        "gemini-2.0-flash",
-        "gemini-2.5-flash-lite"
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash",
+        "gemini-3.6-flash",
+        "gemini-3.1-flash-lite",
+        "gemini-2.5-flash"
     )
+
+    @Volatile
+    private var cachedWorkingModel: String? = null
+
+    private fun discoverGenerateContentModels(cleanKey: String): List<String> {
+        return runCatching {
+            val url = "https://generativelanguage.googleapis.com/v1beta/models?key=$cleanKey"
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 15_000
+                readTimeout = 20_000
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            conn.disconnect()
+            if (code !in 200..299) return@runCatching emptyList()
+
+            val arr = JSONObject(body).optJSONArray("models") ?: return@runCatching emptyList()
+            val found = mutableListOf<String>()
+            for (i in 0 until arr.length()) {
+                val m = arr.optJSONObject(i) ?: continue
+                val rawName = m.optString("name", "").removePrefix("models/")
+                val lower = rawName.lowercase()
+                if (!lower.startsWith("gemini-")) continue
+                if (lower.contains("embedding") || lower.contains("imagen") || lower.contains("veo") ||
+                    lower.contains("tts") || lower.contains("audio") || lower.contains("robotics") ||
+                    lower.contains("banana") || lower.contains("computer-use")
+                ) continue
+                val methods = m.optJSONArray("supportedGenerationMethods")
+                var supportsGen = false
+                if (methods != null) {
+                    for (j in 0 until methods.length()) {
+                        if (methods.optString(j) == "generateContent") {
+                            supportsGen = true
+                            break
+                        }
+                    }
+                }
+                if (supportsGen) found.add(rawName)
+            }
+            // Prefer flash-lite, then flash, newest version first
+            found.sortedWith(
+                compareBy<String>(
+                    {
+                        when {
+                            it.contains("flash-lite", ignoreCase = true) -> 0
+                            it.contains("flash", ignoreCase = true) -> 1
+                            else -> 2
+                        }
+                    },
+                    { -it.length }
+                ).thenByDescending { it }
+            ).distinct().take(6)
+        }.getOrDefault(emptyList())
+    }
 
     private fun isReadableTextLine(s: String): Boolean {
         val trimmed = s.trim()
@@ -167,8 +225,16 @@ object GeminiApiClient {
         val cleanKey = apiKey.trim()
         if (cleanKey.isBlank()) return@withContext Result.failure(IllegalStateException("No Gemini API key saved"))
 
+        val candidatesToTry = LinkedHashSet<String>()
+        cachedWorkingModel?.let { candidatesToTry.add(it) }
+        candidatesToTry.addAll(MODEL_CHAIN)
+
         var lastError = "Gemini API request failed"
-        for (model in MODEL_CHAIN) {
+        var triedDiscovery = false
+        val queue = ArrayDeque(candidatesToTry)
+
+        while (queue.isNotEmpty()) {
+            val model = queue.removeFirst()
             val attempt = runCatching {
                 val parts = JSONArray()
                 if (!inlineMimeType.isNullOrBlank() && !inlineBase64.isNullOrBlank()) {
@@ -225,12 +291,25 @@ object GeminiApiClient {
                 if (text.isBlank()) throw IllegalStateException("Empty response from $model")
                 text
             }
-            if (attempt.isSuccess) return@withContext attempt
+            if (attempt.isSuccess) {
+                cachedWorkingModel = model
+                return@withContext attempt
+            }
             val msg = attempt.exceptionOrNull()?.message ?: "Unknown error"
             lastError = msg
+            if (cachedWorkingModel == model) cachedWorkingModel = null
             // If invalid API key (HTTP 400/403 with API key error), don't waste time retrying other models
             if (msg.contains("API key not valid", ignoreCase = true) || msg.contains("HTTP 403")) {
                 break
+            }
+            // If all hardcoded models failed (e.g. future deprecation), auto-discover live models from the API
+            if (queue.isEmpty() && !triedDiscovery) {
+                triedDiscovery = true
+                val discovered = discoverGenerateContentModels(cleanKey)
+                discovered.filter { it !in candidatesToTry }.forEach {
+                    candidatesToTry.add(it)
+                    queue.addLast(it)
+                }
             }
         }
         Result.failure(IllegalStateException(lastError))
@@ -238,11 +317,12 @@ object GeminiApiClient {
 
     /** 1-tap API key verification in Profile */
     suspend fun testApiKey(apiKey: String): Result<String> {
+        cachedWorkingModel = null
         val res = callGemini(
             apiKey = apiKey,
             prompt = "Reply with ONLY: Connected!"
         )
-        return res.map { "✅ Gemini AI Studio key is active and working!" }
+        return res.map { "✅ Gemini AI Studio key is active! (Model: ${cachedWorkingModel ?: "gemini-3.5-flash-lite"})" }
     }
 
     /**
