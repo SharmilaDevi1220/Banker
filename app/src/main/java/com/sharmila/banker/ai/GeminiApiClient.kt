@@ -21,7 +21,8 @@ import java.util.zip.ZipInputStream
 
 data class StudyMaterialAnalysisResult(
     val simpleSummary: String,
-    val questions: List<McqQuestion>
+    val questions: List<McqQuestion>,
+    val aiStatusNote: String = ""
 )
 
 data class CoachMockAnalysisResult(
@@ -32,20 +33,41 @@ data class CoachMockAnalysisResult(
 )
 
 object GeminiApiClient {
-    private const val MODEL_ENDPOINT =
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+    private val MODEL_CHAIN = listOf(
+        "gemini-2.5-flash",
+        "gemini-2.0-flash",
+        "gemini-2.5-flash-lite"
+    )
+
+    private fun isReadableTextLine(s: String): Boolean {
+        val trimmed = s.trim()
+        if (trimmed.length < 12) return false
+        val normalChars = trimmed.count { it.isLetterOrDigit() || it == ' ' || it in ".,:;?!-'\"()/%+&" }
+        val ratio = normalChars.toDouble() / trimmed.length.toDouble()
+        if (ratio < 0.88) return false
+        val letterRatio = trimmed.count { it.isLetter() }.toDouble() / trimmed.length.toDouble()
+        if (letterRatio < 0.45) return false
+        val words = trimmed.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (words.size < 3) return false
+        val realWords = words.count { w -> w.length >= 2 && w.count { it.isLetter() } >= (w.length * 0.7) }
+        return realWords.toDouble() / words.size.toDouble() >= 0.65
+    }
 
     fun extractTextFromUri(context: Context, uri: Uri, fileName: String): String {
         return runCatching {
             val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return ""
             val lower = fileName.lowercase()
+            val mime = context.contentResolver.getType(uri)?.lowercase().orEmpty()
             when {
-                lower.endsWith(".docx") -> extractXmlFromZip(bytes, "word/document.xml")
-                lower.endsWith(".pptx") -> extractPptxSlidesText(bytes)
-                lower.endsWith(".txt") || lower.endsWith(".csv") || lower.endsWith(".md") ->
+                lower.endsWith(".docx") || mime.contains("wordprocessingml") ->
+                    extractXmlFromZip(bytes, "word/document.xml")
+                lower.endsWith(".pptx") || mime.contains("presentationml") ->
+                    extractPptxSlidesText(bytes)
+                lower.endsWith(".txt") || lower.endsWith(".csv") || lower.endsWith(".md") || mime.startsWith("text/") ->
                     String(bytes, Charsets.UTF_8).take(14_000)
-                lower.endsWith(".pdf") -> extractReadableAsciiFromPdf(bytes)
-                else -> String(bytes, Charsets.UTF_8).filter { it.code in 32..126 || it == '\n' }.take(8_000)
+                lower.endsWith(".pdf") || mime.contains("pdf") ->
+                    extractCleanTextFromPdf(bytes)
+                else -> ""
             }
         }.getOrDefault("")
     }
@@ -86,14 +108,18 @@ object GeminiApiClient {
         return sb.toString().trim().take(14_000)
     }
 
-    private fun extractReadableAsciiFromPdf(bytes: ByteArray): String {
+    /**
+     * Strictly extracts only genuine human-readable text from uncompressed PDF segments,
+     * rejecting compressed FlateDecode binary garbage (fixes garbled characters bug).
+     */
+    private fun extractCleanTextFromPdf(bytes: ByteArray): String {
         val raw = String(bytes, Charsets.ISO_8859_1)
-        val matches = Regex("\\(([^()]{4,200})\\)").findAll(raw)
-            .map { it.groupValues[1].replace(Regex("[^\\x20-\\x7E]"), " ").trim() }
-            .filter { it.length >= 4 && it.any { ch -> ch.isLetter() } }
-            .take(180)
+        val matches = Regex("\\(([^()\\\\]{8,220})\\)").findAll(raw)
+            .map { it.groupValues[1].trim() }
+            .filter { isReadableTextLine(it) }
+            .take(120)
             .joinToString(" ")
-        return matches.take(10_000)
+        return matches.take(8_000)
     }
 
     private fun loadCompressedImageBase64(context: Context, uri: Uri): Pair<String, String>? {
@@ -116,61 +142,111 @@ object GeminiApiClient {
         }.getOrNull()
     }
 
+    private fun loadPdfInlineBase64(context: Context, uri: Uri, fileName: String): Pair<String, String>? {
+        val mime = context.contentResolver.getType(uri)?.lowercase().orEmpty()
+        val isPdf = mime.contains("pdf") || fileName.lowercase().endsWith(".pdf")
+        if (!isPdf) return null
+        return runCatching {
+            val raw = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
+            // Gemini REST inline_data supports up to 20 MB total payload (keep raw PDF <= 14 MB for safe Base64 size)
+            if (raw.size <= 14 * 1024 * 1024) {
+                "application/pdf" to Base64.encodeToString(raw, Base64.NO_WRAP)
+            } else {
+                null
+            }
+        }.getOrNull()
+    }
+
     private suspend fun callGemini(
         apiKey: String,
         prompt: String,
         inlineMimeType: String? = null,
-        inlineBase64: String? = null
+        inlineBase64: String? = null,
+        expectJson: Boolean = false
     ): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
-            val parts = JSONArray()
-            parts.put(JSONObject().put("text", prompt))
-            if (!inlineMimeType.isNullOrBlank() && !inlineBase64.isNullOrBlank()) {
-                parts.put(
-                    JSONObject().put(
-                        "inline_data",
-                        JSONObject()
-                            .put("mime_type", inlineMimeType)
-                            .put("data", inlineBase64)
-                    )
-                )
-            }
-            val payload = JSONObject().put(
-                "contents",
-                JSONArray().put(JSONObject().put("parts", parts))
-            )
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isBlank()) return@withContext Result.failure(IllegalStateException("No Gemini API key saved"))
 
-            val url = URL("$MODEL_ENDPOINT?key=${apiKey.trim()}")
-            val conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 25_000
-                readTimeout = 60_000
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        var lastError = "Gemini API request failed"
+        for (model in MODEL_CHAIN) {
+            val attempt = runCatching {
+                val parts = JSONArray()
+                if (!inlineMimeType.isNullOrBlank() && !inlineBase64.isNullOrBlank()) {
+                    parts.put(
+                        JSONObject().put(
+                            "inline_data",
+                            JSONObject()
+                                .put("mime_type", inlineMimeType)
+                                .put("data", inlineBase64)
+                        )
+                    )
+                }
+                parts.put(JSONObject().put("text", prompt))
+
+                val payload = JSONObject().put(
+                    "contents",
+                    JSONArray().put(JSONObject().put("parts", parts))
+                )
+                if (expectJson) {
+                    payload.put(
+                        "generationConfig",
+                        JSONObject().put("responseMimeType", "application/json")
+                    )
+                }
+
+                val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$cleanKey"
+                val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 25_000
+                    readTimeout = 90_000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                }
+                conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val responseText = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                conn.disconnect()
+
+                if (code !in 200..299) {
+                    val apiMsg = runCatching {
+                        JSONObject(responseText).optJSONObject("error")?.optString("message", "")
+                    }.getOrNull().orEmpty().take(140)
+                    throw IllegalStateException("HTTP $code ($model): ${apiMsg.ifBlank { "Request rejected" }}")
+                }
+                val root = JSONObject(responseText)
+                val candidates = root.optJSONArray("candidates")
+                val text = candidates?.optJSONObject(0)
+                    ?.optJSONObject("content")
+                    ?.optJSONArray("parts")
+                    ?.optJSONObject(0)
+                    ?.optString("text", "")
+                    .orEmpty()
+                if (text.isBlank()) throw IllegalStateException("Empty response from $model")
+                text
             }
-            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val responseText = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            conn.disconnect()
-            if (code !in 200..299) {
-                throw IllegalStateException("Gemini API HTTP $code")
+            if (attempt.isSuccess) return@withContext attempt
+            val msg = attempt.exceptionOrNull()?.message ?: "Unknown error"
+            lastError = msg
+            // If invalid API key (HTTP 400/403 with API key error), don't waste time retrying other models
+            if (msg.contains("API key not valid", ignoreCase = true) || msg.contains("HTTP 403")) {
+                break
             }
-            val root = JSONObject(responseText)
-            val candidates = root.optJSONArray("candidates")
-            val text = candidates?.optJSONObject(0)
-                ?.optJSONObject("content")
-                ?.optJSONArray("parts")
-                ?.optJSONObject(0)
-                ?.optString("text", "")
-                .orEmpty()
-            if (text.isBlank()) throw IllegalStateException("Empty AI response")
-            text
         }
+        Result.failure(IllegalStateException(lastError))
+    }
+
+    /** 1-tap API key verification in Profile */
+    suspend fun testApiKey(apiKey: String): Result<String> {
+        val res = callGemini(
+            apiKey = apiKey,
+            prompt = "Reply with ONLY: Connected!"
+        )
+        return res.map { "✅ Gemini AI Studio key is active and working!" }
     }
 
     /**
-     * Feature #3: AI Tutor Quiz Generator (YouTube / PDF / Notes -> 5, 10, 20, 30 questions | Easy/Med/Hard | MCQ/TF/Fill/One-Word)
+     * AI Tutor Quiz Generator (YouTube / PDF / Notes -> 5, 10, 20, 30 questions | Easy/Med/Hard | MCQ/TF/Fill/One-Word)
      */
     suspend fun analyzeStudyMaterial(
         context: Context,
@@ -189,9 +265,10 @@ object GeminiApiClient {
         val combinedContext = buildString {
             append("Source: $sourceLabel ($sourceType)\n")
             if (linkOrNotes.isNotBlank()) append("Notes/URL:\n$linkOrNotes\n")
-            if (extracted.isNotBlank()) append("Extracted Content:\n${extracted.take(8000)}\n")
+            if (extracted.isNotBlank()) append("Extracted Text:\n${extracted.take(8000)}\n")
         }
 
+        var apiErrorNote = ""
         if (apiKey.isNotBlank()) {
             val typeRule = when (questionType) {
                 QuizQuestionType.MCQ -> "4-option Bank Exam MCQs with options array of length 4 and correctIndex (0..3)"
@@ -201,9 +278,9 @@ object GeminiApiClient {
             }
             val prompt = """
 You are a Bank Exam AI Tutor for $aspirantName (${subject.label}).
-Create questions STRICTLY from the provided study material ONLY.
+Read the attached PDF/image or provided notes carefully and create questions STRICTLY from this material ONLY.
 Settings: Count=$questionCount, Difficulty=${difficulty.label}, Type=$typeRule.
-Return STRICT JSON ONLY (no markdown fences):
+Return valid JSON matching this schema:
 {
   "summary": "Simple, easy-to-understand summary of this material in 5 crisp bullet points with exam shortcuts.",
   "questions": [
@@ -219,51 +296,59 @@ Return STRICT JSON ONLY (no markdown fences):
     }
   ]
 }
-Material:
+Additional context:
 $combinedContext
             """.trimIndent()
 
             var inlineMime: String? = null
             var inlineB64: String? = null
-            if (fileUri != null && sourceLabel.lowercase().endsWith(".pdf")) {
-                runCatching {
-                    val raw = context.contentResolver.openInputStream(fileUri)?.use { it.readBytes() }
-                    if (raw != null && raw.size <= 4 * 1024 * 1024) {
-                        inlineMime = "application/pdf"
-                        inlineB64 = Base64.encodeToString(raw, Base64.NO_WRAP)
+            if (fileUri != null) {
+                val pdfData = loadPdfInlineBase64(context, fileUri, sourceLabel)
+                if (pdfData != null) {
+                    inlineMime = pdfData.first
+                    inlineB64 = pdfData.second
+                } else {
+                    val imgData = loadCompressedImageBase64(context, fileUri)
+                    if (imgData != null) {
+                        inlineMime = imgData.first
+                        inlineB64 = imgData.second
                     }
-                }
-            } else if (fileUri != null) {
-                val img = loadCompressedImageBase64(context, fileUri)
-                if (img != null) {
-                    inlineMime = img.first
-                    inlineB64 = img.second
                 }
             }
 
-            val aiRes = callGemini(apiKey, prompt, inlineMime, inlineB64)
+            val aiRes = callGemini(apiKey, prompt, inlineMime, inlineB64, expectJson = true)
             if (aiRes.isSuccess) {
                 val parsed = parseStudyMaterialJson(aiRes.getOrThrow(), subject, questionType)
                 if (parsed != null) return@withContext parsed
+                apiErrorNote = "Gemini returned an unexpected format. Please tap Generate again."
+            } else {
+                apiErrorNote = aiRes.exceptionOrNull()?.message ?: "Gemini API call failed."
             }
         }
 
-        // Smart offline material-grounded generator
+        // Clean fallback (NEVER outputs binary PDF garbage!)
         val sourceText = (extracted + "\n" + linkOrNotes).trim()
         val sentences = sourceText.split(Regex("[.\\n!?]+"))
             .map { it.trim() }
-            .filter { it.length >= 24 }
+            .filter { isReadableTextLine(it) }
             .distinct()
 
         val summary = buildString {
-            append("Simple Breakdown for $aspirantName ($sourceType · ${difficulty.label}):\n")
+            if (apiErrorNote.isNotBlank()) {
+                append("⚠️ Live Gemini AI could not process this request: $apiErrorNote\n")
+                append("• Check your API key in Profile (tap 'Test API Key') or ensure PDF is under 14 MB & internet is on.\n\n")
+            }
+            append("Offline Study Breakdown for $aspirantName ($sourceType · ${difficulty.label}):\n")
             append("• Source: ${sourceLabel.ifBlank { subject.label }}\n")
             if (sentences.isNotEmpty()) {
                 sentences.take(4).forEach { s -> append("• ${s.take(140)}\n") }
             } else {
-                append("• Focus Area: ${subject.label} (${subject.nextMainTopic})\n")
+                append("• This PDF uses compressed/scanned pages that require live Gemini AI to read.\n")
+                append("• Showing ${questionCount} curated ${subject.label} practice questions below in the meantime.\n")
             }
-            append("• Generated $questionCount ${questionType.label} practice question(s). Add your free Gemini API Key in Profile for deep AI reading of PDFs & YouTube lectures.")
+            if (apiKey.isBlank()) {
+                append("• Tip: Paste your free Gemini API Key in Profile and tap 'Save Profile' for live PDF reading.")
+            }
         }
 
         val generated = buildLocalMaterialQuestions(
@@ -272,7 +357,7 @@ $combinedContext
             count = questionCount,
             questionType = questionType
         )
-        StudyMaterialAnalysisResult(simpleSummary = summary, questions = generated)
+        StudyMaterialAnalysisResult(simpleSummary = summary, questions = generated, aiStatusNote = apiErrorNote)
     }
 
     private fun buildLocalMaterialQuestions(
@@ -388,10 +473,11 @@ $combinedContext
         questionType: QuizQuestionType
     ): StudyMaterialAnalysisResult? {
         return runCatching {
-            val start = raw.indexOf('{')
-            val end = raw.lastIndexOf('}')
+            val cleaned = raw.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+            val start = cleaned.indexOf('{')
+            val end = cleaned.lastIndexOf('}')
             if (start == -1 || end <= start) return null
-            val obj = JSONObject(raw.substring(start, end + 1))
+            val obj = JSONObject(cleaned.substring(start, end + 1))
             val summary = obj.optString("summary", "").trim()
             val arr = obj.optJSONArray("questions") ?: JSONArray()
             val qs = mutableListOf<McqQuestion>()
@@ -427,7 +513,7 @@ $combinedContext
     }
 
     /**
-     * Feature #4: AI Flashcard Maker (10/20/30/50 cards | Easy/Med/Hard | Multi-language | Custom Prompt)
+     * AI Flashcard Maker (10/20/30/50 cards | Easy/Med/Hard | Multi-language | Custom Prompt)
      */
     suspend fun generateFlashcards(
         context: Context,
@@ -455,7 +541,7 @@ Source: $sourceLabel
 Notes/Link: $notesOrLink
 Extracted: ${extracted.take(8000)}
 
-Return STRICT JSON ONLY:
+Return valid JSON matching this schema:
 {
   "cards": [
     {
@@ -470,26 +556,24 @@ Return STRICT JSON ONLY:
             var inlineMime: String? = null
             var inlineB64: String? = null
             if (fileUri != null) {
-                val img = loadCompressedImageBase64(context, fileUri)
-                if (img != null) {
-                    inlineMime = img.first
-                    inlineB64 = img.second
-                } else if (sourceLabel.lowercase().endsWith(".pdf")) {
-                    runCatching {
-                        val raw = context.contentResolver.openInputStream(fileUri)?.use { it.readBytes() }
-                        if (raw != null && raw.size <= 4 * 1024 * 1024) {
-                            inlineMime = "application/pdf"
-                            inlineB64 = Base64.encodeToString(raw, Base64.NO_WRAP)
-                        }
+                val pdfData = loadPdfInlineBase64(context, fileUri, sourceLabel)
+                if (pdfData != null) {
+                    inlineMime = pdfData.first
+                    inlineB64 = pdfData.second
+                } else {
+                    val imgData = loadCompressedImageBase64(context, fileUri)
+                    if (imgData != null) {
+                        inlineMime = imgData.first
+                        inlineB64 = imgData.second
                     }
                 }
             }
 
-            val aiRes = callGemini(apiKey, prompt, inlineMime, inlineB64)
+            val aiRes = callGemini(apiKey, prompt, inlineMime, inlineB64, expectJson = true)
             if (aiRes.isSuccess) {
                 val parsed = runCatching {
-                    val raw = aiRes.getOrThrow()
-                    val obj = JSONObject(raw.substring(raw.indexOf('{'), raw.lastIndexOf('}') + 1))
+                    val cleaned = aiRes.getOrThrow().trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+                    val obj = JSONObject(cleaned.substring(cleaned.indexOf('{'), cleaned.lastIndexOf('}') + 1))
                     val arr = obj.optJSONArray("cards") ?: JSONArray()
                     (0 until arr.length()).mapNotNull { i ->
                         val c = arr.optJSONObject(i) ?: return@mapNotNull null
@@ -510,11 +594,10 @@ Return STRICT JSON ONLY:
             }
         }
 
-        // Smart local card builder from pasted notes/file or curated deck templates
         val lines = (extracted + "\n" + notesOrLink)
             .split(Regex("[\\n]+"))
             .map { it.trim() }
-            .filter { it.length >= 6 }
+            .filter { isReadableTextLine(it) }
 
         val out = mutableListOf<FlashcardItem>()
         lines.take(cardCount).forEachIndexed { idx, line ->
@@ -545,7 +628,7 @@ Return STRICT JSON ONLY:
                         id = UUID.randomUUID().toString(),
                         front = "[${topic.take(24)}] ${base.front}",
                         cardStyle = cardStyle,
-                        aiDetailedNote = base.aiDetailedNote + " (Add free Gemini API key in Profile for custom $language AI cards.)",
+                        aiDetailedNote = base.aiDetailedNote,
                         nextReviewDateIso = today
                     )
                 )
@@ -564,9 +647,6 @@ Return STRICT JSON ONLY:
         else "Concept Breakdown:\n• Prompt: ${card.front}\n• Key Answer: ${card.back}\n• Recall Tip: Cover the back, write the answer once on paper, and re-test yourself tomorrow."
     }
 
-    /**
-     * Bug #8 Fix: Truly distinct analysis per attachment (real Gemini Vision on compressed image + attachment-aware local coach without hardcoded 74/59/15 repeats!)
-     */
     suspend fun analyzeMockTestCoach(
         context: Context,
         apiKey: String,
@@ -583,6 +663,7 @@ Return STRICT JSON ONLY:
         correctQs: Int?,
         wrongQs: Int?
     ): CoachMockAnalysisResult = withContext(Dispatchers.IO) {
+        var apiErrorNote = ""
         if (apiKey.isNotBlank()) {
             val img = if (attachmentUri != null) loadCompressedImageBase64(context, attachmentUri) else null
             val coachPrompt = """
@@ -599,7 +680,7 @@ Carefully inspect the attached screenshot (if any) and provide a UNIQUE analysis
 4. 4-step Golden Rule + tailored 7-day drill plan for ${subject.label}.
             """.trimIndent()
 
-            val aiRes = callGemini(apiKey, coachPrompt, img?.first, img?.second)
+            val aiRes = callGemini(apiKey, coachPrompt, img?.first, img?.second, expectJson = false)
             if (aiRes.isSuccess) {
                 val text = aiRes.getOrThrow().trim()
                 return@withContext CoachMockAnalysisResult(
@@ -611,10 +692,11 @@ Carefully inspect the attached screenshot (if any) and provide a UNIQUE analysis
                         "Practice 2 timed ${subject.shortLabel} sets daily (12 min each) for 7 days."
                     )
                 )
+            } else {
+                apiErrorNote = aiRes.exceptionOrNull()?.message ?: "Gemini Vision call failed"
             }
         }
 
-        // Offline / No API key: Parse numbers if provided in inputs or notes, NEVER fabricate identical 74/59/15 numbers!
         val hasStats = totalQs != null || attemptedQs != null || correctQs != null || wrongQs != null
         val examLabel = examTitle.ifBlank {
             if (attachmentName.isNotBlank()) "${portal.label} · ${attachmentName.substringBeforeLast('.')}"
@@ -622,6 +704,9 @@ Carefully inspect the attached screenshot (if any) and provide a UNIQUE analysis
         }
 
         val feedback = buildString {
+            if (apiErrorNote.isNotBlank()) {
+                append("⚠️ Live Gemini Vision note: $apiErrorNote\n\n")
+            }
             append("$aspirantName, here is your ${examLabel} review:\n")
             if (attachmentName.isNotBlank()) {
                 append("• File Analyzed: $attachmentName ($attachmentMeta)\n")
@@ -647,10 +732,10 @@ Carefully inspect the attached screenshot (if any) and provide a UNIQUE analysis
                 if (blank >= 12) {
                     append("Diagnosis: You left $blank questions blank. Attempting just 10 of them at ${String.format("%.0f", accuracy)}% accuracy adds +${String.format("%.2f", plus10Marks)} marks → ${String.format("%.2f", netScore + plus10Marks)}!\n\n")
                 } else if (wrong >= 10) {
-                    append("Diagnosis: $wrong wrong answers cost -${String.format("%.2f", wrong * 0.25)} penalty marks. Cutting blind guesses will lift your score immediately.\n\n")
+                    append("Diagnosis: $wrong wrong answers cost -${String.format("%.2f", wrong * 0.25)} penalty marks.\n\n")
                 }
-            } else {
-                append("Screenshot / File Logged: To auto-read every question number directly from \"$attachmentName\", paste your free Gemini API key in Profile — or enter Total / Attempted / Right / Wrong above for instant offline cutoff math!\n\n")
+            } else if (apiKey.isBlank()) {
+                append("Tip: Save your free Gemini API key in Profile so Banker can read every question directly from \"$attachmentName\" — or enter Total / Attempted / Right / Wrong above!\n\n")
             }
 
             if (notes.isNotBlank()) {
@@ -658,10 +743,10 @@ Carefully inspect the attached screenshot (if any) and provide a UNIQUE analysis
             }
 
             val subjectRule = when (subject) {
-                Subject.QUANT -> "Quant Rule: Sweep Simplification, Quadratic & Number Series first (8 min), then tackle DI sets, and never spend >90s stuck on one Arithmetic word problem."
-                Subject.REASONING -> "Reasoning Rule: Sweep Syllogism, Inequality & Coding first, then scan each Puzzle for 60s—if clues feel tangled, Mark for Review and return in the last 5 min."
-                Subject.ENGLISH -> "English Rule: Complete Error Detection, Fillers & Cloze first for fast accuracy, then read RC questions before scanning the passage."
-                Subject.STATIC_GK, Subject.CURRENT_AFFAIRS -> "GA Rule: Zero wild guessing—only mark 100% known or 50-50 eliminated facts to protect your 0.25 negative marking."
+                Subject.QUANT -> "Quant Rule: Sweep Simplification, Quadratic & Number Series first (8 min), then tackle DI sets."
+                Subject.REASONING -> "Reasoning Rule: Sweep Syllogism, Inequality & Coding first, then apply the 60s scan rule on Puzzles."
+                Subject.ENGLISH -> "English Rule: Complete Error Detection, Fillers & Cloze first for fast accuracy, then RC."
+                Subject.STATIC_GK, Subject.CURRENT_AFFAIRS -> "GA Rule: Zero wild guessing—protect your 0.25 negative marking."
             }
             append("$subjectRule\n\n")
             append("4-Step Exam-Hall Golden Rule:\n1. Scan any tough set for 60 seconds only.\n2. If stuck, Mark for Review & move on.\n3. Lock all easy/quick questions first.\n4. Return in the last 5 minutes with elimination.")
