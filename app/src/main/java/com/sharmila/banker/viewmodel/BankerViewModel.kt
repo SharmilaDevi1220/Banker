@@ -1200,8 +1200,17 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
         persist(_uiState.value)
     }
 
+    private var lastSilentUpdateCheckMs: Long = 0L
+
+    fun checkForAppUpdateOnResume() {
+        val now = System.currentTimeMillis()
+        if (now - lastSilentUpdateCheckMs < 180_000L) return
+        checkForAppUpdate(silent = true)
+    }
+
     fun checkForAppUpdate(silent: Boolean = false) {
         if (_updateState.value.isChecking || _updateState.value.isDownloading) return
+        lastSilentUpdateCheckMs = System.currentTimeMillis()
         _updateState.update {
             it.copy(
                 isChecking = true,
