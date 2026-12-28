@@ -532,9 +532,7 @@ $combinedContext
                             } else {
                                 "${(prepared.sizeBytes / 1024).coerceAtLeast(1)} KB"
                             }
-                            "📄 Read attached file: $sourceLabel ($sizeLabel · ${cachedWorkingModel ?: "Gemini"})
-
-"
+                            "📄 Read attached file: $sourceLabel ($sizeLabel · ${cachedWorkingModel ?: "Gemini"})\n\n"
                         } else ""
                         return@withContext parsed.copy(simpleSummary = badge + parsed.simpleSummary)
                     }
@@ -702,8 +700,7 @@ $combinedContext
                 is JSONArray -> (0 until summaryRaw.length())
                     .map { "• " + summaryRaw.optString(it).trim().removePrefix("•").trim() }
                     .filter { it.length > 2 }
-                    .joinToString("
-")
+                    .joinToString("\n")
                 is String -> summaryRaw.trim()
                 else -> obj.optString("summary", "").trim()
             }
@@ -781,23 +778,16 @@ Return valid JSON matching this schema:
 }
             """.trimIndent()
 
-            var inlineMime: String? = null
-            var inlineB64: String? = null
-            if (fileUri != null) {
-                val pdfData = loadPdfInlineBase64(context, fileUri, sourceLabel)
-                if (pdfData != null) {
-                    inlineMime = pdfData.first
-                    inlineB64 = pdfData.second
-                } else {
-                    val imgData = loadCompressedImageBase64(context, fileUri)
-                    if (imgData != null) {
-                        inlineMime = imgData.first
-                        inlineB64 = imgData.second
-                    }
-                }
-            }
-
-            val aiRes = callGemini(apiKey, prompt, inlineMime, inlineB64, expectJson = true)
+            val prepared = if (fileUri != null) prepareAttachmentForGemini(context, apiKey.trim(), fileUri, sourceLabel) else null
+            val aiRes = callGemini(
+                apiKey = apiKey.trim(),
+                prompt = prompt,
+                inlineMimeType = prepared?.mimeType?.ifBlank { null },
+                inlineBase64 = prepared?.inlineBase64,
+                expectJson = true,
+                fileDataUri = prepared?.fileUri,
+                systemInstruction = "Create flashcards STRICTLY from the attached PDF/image or provided notes ONLY. Never invent unrelated general knowledge."
+            )
             if (aiRes.isSuccess) {
                 val parsed = runCatching {
                     val cleaned = aiRes.getOrThrow().trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
