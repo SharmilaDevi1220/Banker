@@ -200,19 +200,110 @@ object GeminiApiClient {
         }.getOrNull()
     }
 
-    private fun loadPdfInlineBase64(context: Context, uri: Uri, fileName: String): Pair<String, String>? {
-        val mime = context.contentResolver.getType(uri)?.lowercase().orEmpty()
-        val isPdf = mime.contains("pdf") || fileName.lowercase().endsWith(".pdf")
-        if (!isPdf) return null
+    private data class PreparedAttachment(
+        val mimeType: String,
+        val inlineBase64: String? = null,
+        val fileUri: String? = null,
+        val sizeBytes: Long = 0L,
+        val error: String = ""
+    )
+
+    private fun readUriBytes(context: Context, uri: Uri): ByteArray? {
         return runCatching {
-            val raw = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
-            // Gemini REST inline_data supports up to 20 MB total payload (keep raw PDF <= 14 MB for safe Base64 size)
-            if (raw.size <= 14 * 1024 * 1024) {
-                "application/pdf" to Base64.encodeToString(raw, Base64.NO_WRAP)
-            } else {
-                null
-            }
+            context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
         }.getOrNull()
+    }
+
+    private fun isPdfBytes(raw: ByteArray, mime: String, fileName: String): Boolean {
+        val hasPdfMagic = raw.size >= 4 &&
+            raw[0] == '%'.code.toByte() &&
+            raw[1] == 'P'.code.toByte() &&
+            raw[2] == 'D'.code.toByte() &&
+            raw[3] == 'F'.code.toByte()
+        return hasPdfMagic || mime.contains("pdf") || fileName.lowercase().endsWith(".pdf")
+    }
+
+    private fun uploadToGeminiFilesApi(cleanKey: String, raw: ByteArray, mimeType: String, displayName: String): Result<String> {
+        return runCatching {
+            val endpoint = "https://generativelanguage.googleapis.com/upload/v1beta/files?uploadType=media&key=$cleanKey"
+            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 30_000
+                readTimeout = 120_000
+                doOutput = true
+                setRequestProperty("X-Goog-Upload-Protocol", "raw")
+                setRequestProperty("Content-Type", mimeType)
+                setRequestProperty("X-Goog-Upload-File-Name", displayName.ifBlank { "document.pdf" })
+            }
+            conn.outputStream.use { it.write(raw) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            conn.disconnect()
+            if (code !in 200..299) {
+                val msg = runCatching { JSONObject(body).optJSONObject("error")?.optString("message", "") }.getOrNull().orEmpty()
+                throw IllegalStateException("File upload HTTP $code: ${msg.ifBlank { "Upload rejected" }}")
+            }
+            val fileUri = JSONObject(body).optJSONObject("file")?.optString("uri", "").orEmpty()
+            if (fileUri.isBlank()) throw IllegalStateException("Gemini Files API returned empty file URI")
+            fileUri
+        }
+    }
+
+    private fun prepareAttachmentForGemini(
+        context: Context,
+        cleanKey: String,
+        uri: Uri,
+        fileName: String
+    ): PreparedAttachment {
+        val raw = readUriBytes(context, uri)
+            ?: return PreparedAttachment(mimeType = "", error = "Could not open attached file '$fileName'. Please re-attach it.")
+        if (raw.isEmpty()) {
+            return PreparedAttachment(mimeType = "", error = "Attached file '$fileName' is empty (0 bytes).")
+        }
+        val mime = context.contentResolver.getType(uri)?.lowercase().orEmpty()
+        if (isPdfBytes(raw, mime, fileName)) {
+            if (raw.size > 50 * 1024 * 1024) {
+                return PreparedAttachment(mimeType = "application/pdf", sizeBytes = raw.size.toLong(), error = "PDF is larger than 50 MB (${raw.size / (1024 * 1024)} MB). Please split or compress it.")
+            }
+            // Use inline_data for PDFs <= 8 MB (fast single call), Files API for 8 MB - 50 MB
+            return if (raw.size <= 8 * 1024 * 1024) {
+                PreparedAttachment(
+                    mimeType = "application/pdf",
+                    inlineBase64 = Base64.encodeToString(raw, Base64.NO_WRAP),
+                    sizeBytes = raw.size.toLong()
+                )
+            } else {
+                val uploaded = uploadToGeminiFilesApi(cleanKey, raw, "application/pdf", fileName)
+                if (uploaded.isSuccess) {
+                    PreparedAttachment(
+                        mimeType = "application/pdf",
+                        fileUri = uploaded.getOrThrow(),
+                        sizeBytes = raw.size.toLong()
+                    )
+                } else {
+                    PreparedAttachment(
+                        mimeType = "application/pdf",
+                        sizeBytes = raw.size.toLong(),
+                        error = uploaded.exceptionOrNull()?.message ?: "Could not upload large PDF to Gemini."
+                    )
+                }
+            }
+        }
+        val img = loadCompressedImageBase64(context, uri)
+        if (img != null) {
+            return PreparedAttachment(mimeType = img.first, inlineBase64 = img.second, sizeBytes = raw.size.toLong())
+        }
+        return PreparedAttachment(mimeType = mime, sizeBytes = raw.size.toLong())
+    }
+
+    private fun loadPdfInlineBase64(context: Context, uri: Uri, fileName: String): Pair<String, String>? {
+        val raw = readUriBytes(context, uri) ?: return null
+        val mime = context.contentResolver.getType(uri)?.lowercase().orEmpty()
+        if (!isPdfBytes(raw, mime, fileName)) return null
+        return if (raw.size <= 14 * 1024 * 1024) {
+            "application/pdf" to Base64.encodeToString(raw, Base64.NO_WRAP)
+        } else null
     }
 
     private suspend fun callGemini(
@@ -220,7 +311,9 @@ object GeminiApiClient {
         prompt: String,
         inlineMimeType: String? = null,
         inlineBase64: String? = null,
-        expectJson: Boolean = false
+        expectJson: Boolean = false,
+        fileDataUri: String? = null,
+        systemInstruction: String? = null
     ): Result<String> = withContext(Dispatchers.IO) {
         val cleanKey = apiKey.trim()
         if (cleanKey.isBlank()) return@withContext Result.failure(IllegalStateException("No Gemini API key saved"))
@@ -237,7 +330,16 @@ object GeminiApiClient {
             val model = queue.removeFirst()
             val attempt = runCatching {
                 val parts = JSONArray()
-                if (!inlineMimeType.isNullOrBlank() && !inlineBase64.isNullOrBlank()) {
+                if (!inlineMimeType.isNullOrBlank() && !fileDataUri.isNullOrBlank()) {
+                    parts.put(
+                        JSONObject().put(
+                            "file_data",
+                            JSONObject()
+                                .put("mime_type", inlineMimeType)
+                                .put("file_uri", fileDataUri)
+                        )
+                    )
+                } else if (!inlineMimeType.isNullOrBlank() && !inlineBase64.isNullOrBlank()) {
                     parts.put(
                         JSONObject().put(
                             "inline_data",
@@ -253,6 +355,12 @@ object GeminiApiClient {
                     "contents",
                     JSONArray().put(JSONObject().put("parts", parts))
                 )
+                if (!systemInstruction.isNullOrBlank()) {
+                    payload.put(
+                        "system_instruction",
+                        JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemInstruction)))
+                    )
+                }
                 if (expectJson) {
                     payload.put(
                         "generationConfig",
@@ -350,59 +458,90 @@ object GeminiApiClient {
 
         var apiErrorNote = ""
         if (apiKey.isNotBlank()) {
-            val typeRule = when (questionType) {
-                QuizQuestionType.MCQ -> "4-option Bank Exam MCQs with options array of length 4 and correctIndex (0..3)"
-                QuizQuestionType.TRUE_FALSE -> "True/False questions with options: [\"True\", \"False\"] and correctIndex (0 or 1)"
-                QuizQuestionType.FILL_BLANK -> "Fill-in-the-blank questions with '____' in the question, options: [], correctIndex: 0, and exact short answer in expectedTextAnswer"
-                QuizQuestionType.ONE_WORD -> "One-word answer questions with options: [], correctIndex: 0, and exact 1-2 word answer in expectedTextAnswer"
-            }
-            val prompt = """
-You are a Bank Exam AI Tutor for $aspirantName (${subject.label}).
-Read the attached PDF/image or provided notes carefully and create questions STRICTLY from this material ONLY.
-Settings: Count=$questionCount, Difficulty=${difficulty.label}, Type=$typeRule.
-Return valid JSON matching this schema:
-{
-  "summary": "Simple, easy-to-understand summary of this material in 5 crisp bullet points with exam shortcuts.",
-  "questions": [
-    {
-      "question": "Question text",
-      "options": ["A", "B", "C", "D"],
-      "correctIndex": 0,
-      "expectedTextAnswer": "",
-      "explanation": "Why the answer is correct (with formula/steps if Quant)",
-      "formula": "Optional formula if Quant",
-      "stepByStep": "Optional step-by-step solution if Quant",
-      "topicTag": "Topic Tag"
-    }
-  ]
-}
-Additional context:
-$combinedContext
-            """.trimIndent()
-
-            var inlineMime: String? = null
-            var inlineB64: String? = null
+            val cleanKey = apiKey.trim()
+            var prepared: PreparedAttachment? = null
             if (fileUri != null) {
-                val pdfData = loadPdfInlineBase64(context, fileUri, sourceLabel)
-                if (pdfData != null) {
-                    inlineMime = pdfData.first
-                    inlineB64 = pdfData.second
-                } else {
-                    val imgData = loadCompressedImageBase64(context, fileUri)
-                    if (imgData != null) {
-                        inlineMime = imgData.first
-                        inlineB64 = imgData.second
-                    }
+                prepared = prepareAttachmentForGemini(context, cleanKey, fileUri, sourceLabel)
+                if (prepared.error.isNotBlank()) {
+                    apiErrorNote = prepared.error
                 }
             }
 
-            val aiRes = callGemini(apiKey, prompt, inlineMime, inlineB64, expectJson = true)
-            if (aiRes.isSuccess) {
-                val parsed = parseStudyMaterialJson(aiRes.getOrThrow(), subject, questionType)
-                if (parsed != null) return@withContext parsed
-                apiErrorNote = "Gemini returned an unexpected format. Please tap Generate again."
-            } else {
-                apiErrorNote = aiRes.exceptionOrNull()?.message ?: "Gemini API call failed."
+            val hasBinaryAttachment = prepared != null && (!prepared.inlineBase64.isNullOrBlank() || !prepared.fileUri.isNullOrBlank())
+            val hasTextContext = extracted.isNotBlank() || linkOrNotes.isNotBlank()
+
+            if (fileUri != null && !hasBinaryAttachment && !hasTextContext) {
+                if (apiErrorNote.isBlank()) {
+                    apiErrorNote = "Could not attach '$sourceLabel' to Gemini. Please re-select the PDF and try again."
+                }
+            } else if (apiErrorNote.isBlank()) {
+                val typeRule = when (questionType) {
+                    QuizQuestionType.MCQ -> "4-option MCQs with options array of length 4 and correctIndex (0..3)"
+                    QuizQuestionType.TRUE_FALSE -> "True/False questions with options: [\"True\", \"False\"] and correctIndex (0 or 1)"
+                    QuizQuestionType.FILL_BLANK -> "Fill-in-the-blank questions with '____' in the question, options: [], correctIndex: 0, and exact short answer in expectedTextAnswer"
+                    QuizQuestionType.ONE_WORD -> "One-word answer questions with options: [], correctIndex: 0, and exact 1-2 word answer in expectedTextAnswer"
+                }
+                val strictSystem = """
+You are a strict document-grounded tutor for $aspirantName.
+MANDATORY RULES:
+1. Read the attached PDF/image or provided text carefully.
+2. Generate EVERY summary bullet, question, option, and explanation EXCLUSIVELY from facts, numbers, definitions, passages, or concepts explicitly present inside the attached file or provided notes.
+3. NEVER invent or pull general knowledge, web trivia, or unrelated bank exam questions from outside the provided material.
+4. In every question's explanation, explicitly cite the specific fact, number, or line from the attached document that proves the answer.
+                """.trimIndent()
+
+                val prompt = """
+Analyze the attached file / study material below and create $questionCount questions STRICTLY from this material ONLY.
+Do NOT ask general questions outside this material. Even if the user's selected tag is "${subject.label}", follow the ACTUAL content of the attached document above everything else.
+Settings: Count=$questionCount, Difficulty=${difficulty.label}, Type=$typeRule.
+Return ONLY valid JSON matching this exact schema (summary MUST be a single string with bullet points separated by \n):
+{
+  "summary": "• Bullet 1 from document\n• Bullet 2 from document\n• Bullet 3 from document\n• Bullet 4 from document\n• Bullet 5 from document",
+  "questions": [
+    {
+      "question": "Question strictly based on the attached document",
+      "options": ["Option A", "Option B", "Option C", "Option D"],
+      "correctIndex": 0,
+      "expectedTextAnswer": "",
+      "explanation": "According to the document: ...",
+      "formula": "Optional formula if present in the document",
+      "stepByStep": "Optional step-by-step calculation if present in the document",
+      "topicTag": "Exact section or topic from the document"
+    }
+  ]
+}
+Material metadata & notes:
+$combinedContext
+                """.trimIndent()
+
+                val aiRes = callGemini(
+                    apiKey = cleanKey,
+                    prompt = prompt,
+                    inlineMimeType = prepared?.mimeType?.ifBlank { null },
+                    inlineBase64 = prepared?.inlineBase64,
+                    expectJson = true,
+                    fileDataUri = prepared?.fileUri,
+                    systemInstruction = strictSystem
+                )
+                if (aiRes.isSuccess) {
+                    val parsed = parseStudyMaterialJson(aiRes.getOrThrow(), subject, questionType)
+                    if (parsed != null) {
+                        val badge = if (hasBinaryAttachment && prepared != null) {
+                            val sizeLabel = if (prepared.sizeBytes >= 1024 * 1024) {
+                                String.format("%.1f MB", prepared.sizeBytes / (1024.0 * 1024.0))
+                            } else {
+                                "${(prepared.sizeBytes / 1024).coerceAtLeast(1)} KB"
+                            }
+                            "📄 Read attached file: $sourceLabel ($sizeLabel · ${cachedWorkingModel ?: "Gemini"})
+
+"
+                        } else ""
+                        return@withContext parsed.copy(simpleSummary = badge + parsed.simpleSummary)
+                    }
+                    apiErrorNote = "Gemini returned an unexpected format. Please tap Generate again."
+                } else {
+                    apiErrorNote = aiRes.exceptionOrNull()?.message ?: "Gemini API call failed."
+                }
             }
         }
 
@@ -558,7 +697,16 @@ $combinedContext
             val end = cleaned.lastIndexOf('}')
             if (start == -1 || end <= start) return null
             val obj = JSONObject(cleaned.substring(start, end + 1))
-            val summary = obj.optString("summary", "").trim()
+            val summaryRaw = obj.opt("summary")
+            val summary = when (summaryRaw) {
+                is JSONArray -> (0 until summaryRaw.length())
+                    .map { "• " + summaryRaw.optString(it).trim().removePrefix("•").trim() }
+                    .filter { it.length > 2 }
+                    .joinToString("
+")
+                is String -> summaryRaw.trim()
+                else -> obj.optString("summary", "").trim()
+            }
             val arr = obj.optJSONArray("questions") ?: JSONArray()
             val qs = mutableListOf<McqQuestion>()
             for (i in 0 until arr.length()) {
