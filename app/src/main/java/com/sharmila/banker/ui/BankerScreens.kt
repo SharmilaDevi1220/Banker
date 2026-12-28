@@ -1579,10 +1579,16 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
                     OutlinedTextField(value = nameInput, onValueChange = { nameInput = it }, label = { Text("Aspirant Name") }, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = examInput, onValueChange = { examInput = it }, label = { Text("Target Bank Exam (e.g., SBI PO 2027)") }, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = apiKeyInput, onValueChange = { apiKeyInput = it }, label = { Text("Free Gemini API Key (for live PDF/Vision/Flashcard AI)") }, modifier = Modifier.fillMaxWidth())
-                    Button(onClick = {
-                        viewModel.updateProfile(nameInput, examInput, state.profile.motivationHour, state.profile.motivationMinute, apiKeyInput)
-                        Toast.makeText(context, "Profile updated successfully! ✅", Toast.LENGTH_SHORT).show()
-                    }) { Text("Save Profile") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = {
+                            viewModel.updateProfile(nameInput, examInput, state.profile.motivationHour, state.profile.motivationMinute, apiKeyInput)
+                            Toast.makeText(context, "Profile & API key saved! ✅", Toast.LENGTH_SHORT).show()
+                        }) { Text("Save Profile") }
+                        OutlinedButton(onClick = {
+                            viewModel.updateProfile(nameInput, examInput, state.profile.motivationHour, state.profile.motivationMinute, apiKeyInput)
+                            viewModel.testGeminiApiKey(apiKeyInput)
+                        }) { Text("Test API Key") }
+                    }
                     if (state.profileSaveBanner.isNotBlank()) {
                         Surface(color = BankerEmerald.copy(alpha = 0.14f), shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, BankerEmerald)) {
                             Text(state.profileSaveBanner, color = BankerEmerald, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, modifier = Modifier.fillMaxWidth().padding(10.dp))
