@@ -52,6 +52,34 @@ private fun formatMmSs(seconds: Long): String {
     return String.format("%02d:%02d sec", mins, secs)
 }
 
+
+private fun formatHhMmSs(seconds: Long): String {
+    val safe = seconds.coerceAtLeast(0L)
+    val h = safe / 3600L
+    val m = (safe % 3600L) / 60L
+    val s = safe % 60L
+    return String.format("%02d:%02d:%02d", h, m, s)
+}
+
+private fun formatCompactHm(seconds: Long): String {
+    val safe = seconds.coerceAtLeast(0L)
+    val h = safe / 3600L
+    val m = (safe % 3600L) / 60L
+    return if (h > 0) "${h}h ${m}m" else "${m}m"
+}
+
+private fun buildTtsQuestionWithOptions(q: McqQuestion): String {
+    return buildString {
+        append(q.question)
+        if (q.options.isNotEmpty()) {
+            append(". ")
+            q.options.forEachIndexed { idx, opt ->
+                append("Option ${'A' + idx}: $opt. ")
+            }
+        }
+    }
+}
+
 @Composable
 private fun rememberBankerTts(): (String) -> Unit {
     val context = LocalContext.current
@@ -70,7 +98,7 @@ private fun rememberBankerTts(): (String) -> Unit {
     }
     return { text ->
         runCatching {
-            ttsHolder[0]?.speak(text.take(400), TextToSpeech.QUEUE_FLUSH, null, "banker_tts")
+            ttsHolder[0]?.speak(text.take(1200), TextToSpeech.QUEUE_FLUSH, null, "banker_tts")
         }
     }
 }
@@ -221,11 +249,18 @@ fun BankerApp(
                 BankerTab.STUDY -> SubjectStudyScreen(
                     state = state,
                     viewModel = viewModel,
-                    onAllQuizzesDone = { allDonePopupStep = 1 }
+                    onAllQuizzesDone = { allDonePopupStep = 1 },
+                    onOpenTimerTab = { activeTab = BankerTab.TIMER }
                 )
                 BankerTab.TIMER -> TimerScreen(state, viewModel, onLaunchFloatingTimer)
                 BankerTab.REVISION -> MasteryRevisionScreen(state, viewModel)
                 BankerTab.AI_HUB -> AiMoodMockProfileScreen(state, viewModel, onInstallDownloadedApk)
+            }
+            if (state.isFlipClockFullscreen) {
+                FullScreenFlipClockOverlay(
+                    state = state,
+                    viewModel = viewModel
+                )
             }
         }
     }
@@ -616,9 +651,11 @@ private fun DashboardScreen(state: BankerUiState, viewModel: BankerViewModel, on
 private fun SubjectStudyScreen(
     state: BankerUiState,
     viewModel: BankerViewModel,
-    onAllQuizzesDone: () -> Unit
+    onAllQuizzesDone: () -> Unit,
+    onOpenTimerTab: () -> Unit
 ) {
     val context = LocalContext.current
+    val c = LocalBankerColors.current
     val subject = state.selectedSubject
     val mcqs = remember(subject, state.mcqAttemptsByDate.keys) { state.dailyMcqsForSubject(subject) }
     val currentIdx = (state.mcqIndexBySubject[subject] ?: 0).coerceIn(0, (mcqs.lastIndex).coerceAtLeast(0))
@@ -627,264 +664,488 @@ private fun SubjectStudyScreen(
     val subjectAttempts = mcqs.mapNotNull { todayAttempts[it.id] }
     val correctAttempts = subjectAttempts.filter { it.isCorrect }
     val wrongAttempts = subjectAttempts.filter { !it.isCorrect }
-    val correctTime = correctAttempts.sumOf { it.durationSeconds }
-    val wrongTime = wrongAttempts.sumOf { it.durationSeconds }
     val quizStarted = state.startedQuizSubjects.contains(subject) || subjectAttempts.isNotEmpty()
     val nextQuizSection = Subject.nextInQuizOrder(subject)
 
-    val subjectTopics = state.topics.filter { it.subject == subject }
+    // v3.0 3-Level Syllabus Tree UI State
+    var filterMode by remember { mutableStateOf("All") } // "All" or "Due"
+    var showDailyMcqSection by remember { mutableStateOf(false) }
+    var expandedSubjects by remember { mutableStateOf(setOf(Subject.QUANT)) }
+    var expandedUnits by remember { mutableStateOf(setOf("u_quant_di")) }
+    var expandedChapters by remember { mutableStateOf(setOf("c_quant_table_di")) }
 
-    var newTopicTitle by remember { mutableStateOf("") }
-    var targetDays by remember { mutableStateOf("3") }
-    var delayDialogTopic by remember { mutableStateOf<StudyTopic?>(null) }
-    var delayReasonInput by remember { mutableStateOf("") }
-    // Bug #7: Edit Topic state
-    var editDialogTopic by remember { mutableStateOf<StudyTopic?>(null) }
+    // Add / Edit / Options dialogs for Unit -> Chapter -> Topic
+    var addDialogMode by remember { mutableStateOf<String?>(null) } // "UNIT", "CHAPTER", "TOPIC", "BELOW"
+    var addTargetSubject by remember { mutableStateOf(Subject.QUANT) }
+    var addTargetUnitId by remember { mutableStateOf("") }
+    var addTargetChapterId by remember { mutableStateOf<String?>(null) }
+    var addTargetTopicId by remember { mutableStateOf<String?>(null) }
+    var addTitleInput by remember { mutableStateOf("") }
+
+    var optionsMenuTarget by remember { mutableStateOf<Triple<String, String?, String?>?>(null) }
+    var optionsMenuTitle by remember { mutableStateOf("") }
+    var editDialogTarget by remember { mutableStateOf<Triple<String, String?, String?>?>(null) }
     var editTitleInput by remember { mutableStateOf("") }
-    var editTargetDateInput by remember { mutableStateOf("") }
 
-    Column(Modifier.fillMaxSize()) {
-        // Ordered tabs matching quiz flow: English -> Quant -> Reasoning -> Static GK -> Current Affairs
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(LocalBankerColors.current.sunk)
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Subject.dailyQuizOrder.forEach { subj ->
-                FilterChip(
-                    selected = subj == subject,
-                    onClick = { viewModel.selectSubject(subj) },
-                    label = { Text(subj.shortLabel) }
-                )
-            }
-        }
+    val overallPct = (state.syllabusOverallProgress() * 100f)
+    val totalUnitsCount = state.syllabusUnits.size
+    val dueUnitsCount = state.syllabusUnits.count { it.progressFraction() < 0.999f }
 
+    Box(Modifier.fillMaxSize()) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            contentPadding = PaddingValues(bottom = if (state.activeSyllabusTarget != null) 84.dp else 18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // Top Summary Bar: All / Due + Overall Completed % + Total Time Spent
             item {
-                OpalCard {
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            "Today's ${subject.label} Summary (${subjectAttempts.size}/${mcqs.size} done • ${state.todayIso()})",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            color = LocalBankerColors.current.accent
-                        )
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("✅ Correct: ${correctAttempts.size} (${correctTime}s)", fontSize = 12.sp, color = BankerEmerald, fontWeight = FontWeight.SemiBold)
-                            Text("❌ Wrong: ${wrongAttempts.size} (${wrongTime}s)", fontSize = 12.sp, color = BankerDanger, fontWeight = FontWeight.SemiBold)
+                OpalCard(glowAccent = c.accent) {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                FilterChip(
+                                    selected = filterMode == "All",
+                                    onClick = { filterMode = "All" },
+                                    label = { Text("All ($totalUnitsCount)", fontSize = 11.5.sp) }
+                                )
+                                FilterChip(
+                                    selected = filterMode == "Due",
+                                    onClick = { filterMode = "Due" },
+                                    label = { Text("Due ($dueUnitsCount)", fontSize = 11.5.sp) }
+                                )
+                            }
+                            TextButton(
+                                onClick = { showDailyMcqSection = !showDailyMcqSection },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    if (showDailyMcqSection) "Hide Daily 5 MCQs ▲" else "Daily 5 MCQs ▼",
+                                    fontSize = 11.5.sp,
+                                    color = c.accent,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Column {
+                                Text("Overall Completed", fontSize = 11.sp, color = c.textSecondary)
+                                Text(
+                                    String.format("%.2f%%", overallPct),
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 18.sp,
+                                    color = BankerEmerald
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text("Total Time Spent", fontSize = 11.sp, color = c.textSecondary)
+                                Text(
+                                    formatCompactHm(state.syllabusTotalSeconds()),
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 18.sp,
+                                    color = BankerGold
+                                )
+                            }
+                        }
+                        LinearProgressIndicator(
+                            progress = { (overallPct / 100f).coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth().height(6.dp),
+                            color = BankerEmerald,
+                            trackColor = c.sunk
+                        )
                     }
                 }
             }
 
-            if (currentMcq != null) {
+            // Collapsible Daily 5 MCQs section (preserves full Daily Quiz workflow cleanly)
+            if (showDailyMcqSection) {
                 item {
-                    if (!quizStarted) {
-                        OpalCard(glowAccent = LocalBankerColors.current.emerald) {
-                            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text("Daily 5 MCQs • ${subject.label}", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                Text(
-                                    "Fresh non-repeating questions for today! Timer stays paused until you tap Start Test.",
-                                    fontSize = 13.sp,
-                                    color = LocalBankerColors.current.textSecondary
-                                )
+                    OpalCard(glowAccent = BankerGold) {
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Daily 5 MCQs (${subject.label} · ${subjectAttempts.size}/${mcqs.size})", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = BankerGold)
+                            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Subject.dailyQuizOrder.forEach { subj ->
+                                    FilterChip(
+                                        selected = subj == subject,
+                                        onClick = { viewModel.selectSubject(subj) },
+                                        label = { Text(subj.shortLabel, fontSize = 11.5.sp) }
+                                    )
+                                }
+                            }
+                            if (!quizStarted && currentMcq != null) {
                                 Button(
                                     onClick = { viewModel.startDailyQuiz(subject) },
                                     colors = ButtonDefaults.buttonColors(containerColor = BankerEmerald),
                                     modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Start ${subject.shortLabel} Test", fontWeight = FontWeight.Bold)
+                                ) { Text("▶ Start Today's ${subject.shortLabel} 5 MCQs", fontWeight = FontWeight.Bold) }
+                            } else if (currentMcq != null) {
+                                val attempt = todayAttempts[currentMcq.id]
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Q${currentIdx + 1}/${mcqs.size} · ${currentMcq.topicTag}", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                                    Text(
+                                        "⏱ " + formatMmSs(attempt?.durationSeconds ?: viewModel.mcqElapsedSeconds.collectAsState().value),
+                                        fontSize = 12.sp,
+                                        color = BankerGold,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
-                            }
-                        }
-                    } else {
-                        val existingAttempt = todayAttempts[currentMcq.id]
-                        val c = LocalBankerColors.current
-                        OpalCard(glowAccent = c.emerald) {
-                            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(
-                                    Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text("Daily 5 MCQs • ${subject.shortLabel}", fontWeight = FontWeight.Bold)
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text("⏱ ", fontSize = 12.sp)
-                                            FinmaRollingDigits(
-                                                text = if (existingAttempt != null) formatMmSs(existingAttempt.durationSeconds) else formatMmSs(viewModel.mcqElapsedSeconds.collectAsState().value),
-                                                color = BankerGold, fontWeight = FontWeight.Bold, fontSize = 12.sp
-                                            )
-                                        }
-                                        FinmaRollingDigits(
-                                            text = "Q${currentIdx + 1}/${mcqs.size}",
-                                            color = BankerEmerald, fontWeight = FontWeight.Bold, fontSize = 12.sp
-                                        )
-                                    }
-                                }
-                                DuolingoMcqProgressBar(
-                                    answeredCount = subjectAttempts.size,
-                                    totalCount = mcqs.size,
-                                    justAnsweredCorrect = state.showCelebrationBurst || (existingAttempt?.isCorrect == true)
-                                )
-                                Text(currentMcq.question, fontWeight = FontWeight.Medium)
-
+                                Text(currentMcq.question, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                                 currentMcq.options.forEachIndexed { idx, opt ->
                                     BrilliantSpringMcqOption(
                                         optionIndex = idx,
                                         optionText = opt,
-                                        chosenIndex = existingAttempt?.selectedOption,
+                                        chosenIndex = attempt?.selectedOption,
                                         correctIndex = currentMcq.correctIndex,
                                         onSelect = { viewModel.answerDailyMcq(currentMcq, idx) }
                                     )
                                 }
-
-                                DuolingoSuccessPulseBanner(visible = state.showCelebrationBurst || (existingAttempt?.isCorrect == true))
-
                                 if (state.mcqFeedback.isNotBlank()) {
-                                    Text(state.mcqFeedback, fontSize = 13.sp, color = c.accent)
-                                } else if (existingAttempt != null) {
-                                    Text("Saved (${formatMmSs(existingAttempt.durationSeconds)}) — ${currentMcq.explanation}", fontSize = 12.sp, color = c.textSecondary)
+                                    Surface(color = c.sunk, shape = RoundedCornerShape(8.dp)) {
+                                        Text(state.mcqFeedback, modifier = Modifier.padding(8.dp), fontSize = 11.5.sp, color = c.accent)
+                                    }
                                 }
-
-                                // Bug #4 Fix: Show Formula + Step-by-Step Solution for Quant (both correct & incorrect!)
-                                if (existingAttempt != null && (currentMcq.formula.isNotBlank() || currentMcq.stepByStep.isNotBlank())) {
-                                    Surface(
-                                        color = c.sunk,
-                                        shape = RoundedCornerShape(10.dp),
-                                        border = BorderStroke(1.dp, c.gold.copy(alpha = 0.4f))
-                                    ) {
-                                        Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            if (currentMcq.formula.isNotBlank()) {
-                                                Text("📐 Formula:", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = c.gold)
-                                                Text(currentMcq.formula, fontSize = 12.sp, color = c.textPrimary, fontWeight = FontWeight.SemiBold)
-                                            }
-                                            if (currentMcq.stepByStep.isNotBlank()) {
-                                                Spacer(Modifier.height(2.dp))
-                                                Text("📝 Step-by-Step Solution:", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = c.emerald)
-                                                Text(currentMcq.stepByStep, fontSize = 12.sp, lineHeight = 18.sp, color = c.textPrimary)
-                                            }
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (currentIdx > 0) {
+                                        OutlinedButton(onClick = { viewModel.prevMcq(subject) }, modifier = Modifier.weight(1f)) { Text("← Prev") }
+                                    }
+                                    if (currentIdx < mcqs.lastIndex) {
+                                        Button(onClick = { viewModel.nextMcq(subject) }, modifier = Modifier.weight(1f)) { Text("Next →") }
+                                    } else if (nextQuizSection != null) {
+                                        Button(onClick = { viewModel.goToNextQuizSection(subject) }, modifier = Modifier.weight(1f)) {
+                                            Text("Next: ${nextQuizSection.shortLabel} →")
+                                        }
+                                    } else {
+                                        Button(onClick = onAllQuizzesDone, colors = ButtonDefaults.buttonColors(containerColor = BankerEmerald), modifier = Modifier.weight(1f)) {
+                                            Text("Finish All 5 ✓")
                                         }
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
 
-                                // Bug #2 Fix: Previous + Next Question + Next Section Quiz + Done (Current Affairs Q5)
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+            // Expandable Subject Cards with 3-Level Syllabus Tree: Subject -> Unit -> Chapter -> Topic
+            items(Subject.dailyQuizOrder, key = { it.name }) { subj ->
+                val subjUnitsAll = state.syllabusUnits.filter { it.subject == subj }
+                val subjUnits = if (filterMode == "Due") subjUnitsAll.filter { it.progressFraction() < 0.999f } else subjUnitsAll
+                val subjProgress = state.syllabusSubjectProgress(subj)
+                val subjSec = state.syllabusSubjectSeconds(subj)
+                val isExpanded = expandedSubjects.contains(subj)
+
+                OpalCard(glowAccent = if (isExpanded) c.accent else null) {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // Subject Card Header
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.size(46.dp)) {
+                                    CircularProgressIndicator(
+                                        progress = { subjProgress.coerceIn(0f, 1f) },
+                                        modifier = Modifier.size(46.dp),
+                                        color = BankerEmerald,
+                                        trackColor = c.sunk,
+                                        strokeWidth = 4.dp
+                                    )
+                                    Text(
+                                        "${(subjProgress * 100).toInt()}%",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = c.textPrimary
+                                    )
+                                }
+                                Column {
+                                    Text(subj.label, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = c.textPrimary)
+                                    Text(
+                                        "${subjUnitsAll.size} Units · ${formatCompactHm(subjSec)}",
+                                        fontSize = 11.5.sp,
+                                        color = c.textSecondary
+                                    )
+                                }
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                IconButton(
+                                    onClick = {
+                                        val firstUnit = subjUnitsAll.firstOrNull()
+                                        if (firstUnit != null) {
+                                            viewModel.startFocusForSyllabusItem(firstUnit.id, null, null, "${subj.shortLabel}: ${firstUnit.title}", subj)
+                                            Toast.makeText(context, "Focus Timer started for ${subj.shortLabel}", Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                    modifier = Modifier.size(34.dp)
                                 ) {
-                                    if (currentIdx > 0) {
-                                        OutlinedButton(
-                                            onClick = { viewModel.prevMcq(subject) },
-                                            modifier = Modifier.weight(1f)
-                                        ) { Text("← Previous") }
-                                    }
-                                    if (currentIdx < mcqs.lastIndex) {
-                                        Button(
-                                            onClick = { viewModel.nextMcq(subject) },
-                                            modifier = Modifier.weight(1f)
-                                        ) { Text("Next Question →") }
-                                    } else if (nextQuizSection != null) {
-                                        Button(
-                                            onClick = { viewModel.goToNextQuizSection(subject) },
-                                            colors = ButtonDefaults.buttonColors(containerColor = BankerEmerald),
-                                            modifier = Modifier.weight(1.3f)
-                                        ) { Text("Next: ${nextQuizSection.shortLabel} Quiz →") }
-                                    } else {
-                                        Button(
-                                            onClick = { onAllQuizzesDone() },
-                                            colors = ButtonDefaults.buttonColors(containerColor = BankerEmerald),
-                                            modifier = Modifier.weight(1.3f)
-                                        ) { Text("Done ✓ (All Quizzes)") }
-                                    }
+                                    Icon(Icons.Default.PlayArrow, contentDescription = "Start Subject Timer", tint = BankerEmerald, modifier = Modifier.size(22.dp))
+                                }
+                                TextButton(
+                                    onClick = {
+                                        expandedSubjects = if (isExpanded) expandedSubjects - subj else expandedSubjects + subj
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Text(if (isExpanded) "Hide Details ⌃" else "See Details ⌄", fontSize = 11.5.sp, color = c.accent, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }
+
+                        // Expanded 3-Level Tree
+                        if (isExpanded) {
+                            HorizontalDivider(color = c.border)
+                            subjUnits.forEach { unit ->
+                                val unitPct = (unit.progressFraction() * 100).toInt()
+                                val unitExp = expandedUnits.contains(unit.id)
+
+                                Surface(
+                                    color = c.sunk,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, c.border)
+                                ) {
+                                    Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        // LEVEL 1: UNIT ROW
+                                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                            IconButton(
+                                                onClick = { viewModel.toggleSyllabusUnitComplete(unit.id) },
+                                                modifier = Modifier.size(28.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (unitPct >= 100) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                                                    contentDescription = "Complete Unit",
+                                                    tint = if (unitPct >= 100) BankerEmerald else c.textSecondary,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                            Column(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clickable {
+                                                        expandedUnits = if (unitExp) expandedUnits - unit.id else expandedUnits + unit.id
+                                                    }
+                                                    .padding(horizontal = 6.dp)
+                                            ) {
+                                                Text("${unit.title}  ${if (unitExp) "⌄" else "›"}", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    LinearProgressIndicator(
+                                                        progress = { unit.progressFraction().coerceIn(0f, 1f) },
+                                                        modifier = Modifier.width(80.dp).height(4.dp),
+                                                        color = BankerEmerald,
+                                                        trackColor = c.surfaceElevated
+                                                    )
+                                                    Text("$unitPct% · ${formatCompactHm(unit.totalSeconds())}", fontSize = 10.5.sp, color = c.textSecondary)
+                                                }
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    viewModel.startFocusForSyllabusItem(unit.id, null, null, unit.title, subj)
+                                                    Toast.makeText(context, "Timer running: ${unit.title}", Toast.LENGTH_SHORT).show()
+                                                },
+                                                modifier = Modifier.size(28.dp)
+                                            ) { Icon(Icons.Default.PlayArrow, contentDescription = "Focus Unit", tint = BankerEmerald, modifier = Modifier.size(18.dp)) }
+                                            IconButton(
+                                                onClick = {
+                                                    optionsMenuTarget = Triple(unit.id, null, null)
+                                                    optionsMenuTitle = unit.title
+                                                },
+                                                modifier = Modifier.size(28.dp)
+                                            ) { Icon(Icons.Default.MoreVert, contentDescription = "Unit Options", tint = c.textSecondary, modifier = Modifier.size(18.dp)) }
+                                        }
+
+                                        // LEVEL 2: CHAPTERS UNDER UNIT
+                                        if (unitExp) {
+                                            unit.chapters.forEach { chapter ->
+                                                val chPct = (chapter.progressFraction() * 100).toInt()
+                                                val chExp = expandedChapters.contains(chapter.id)
+
+                                                Surface(
+                                                    color = c.surfaceElevated,
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    modifier = Modifier.fillMaxWidth().padding(start = 14.dp)
+                                                ) {
+                                                    Column(Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                                            IconButton(
+                                                                onClick = { viewModel.toggleSyllabusChapterComplete(unit.id, chapter.id) },
+                                                                modifier = Modifier.size(26.dp)
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = if (chPct >= 100) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                                                                    contentDescription = "Complete Chapter",
+                                                                    tint = if (chPct >= 100) BankerEmerald else c.textSecondary,
+                                                                    modifier = Modifier.size(18.dp)
+                                                                )
+                                                            }
+                                                            Column(
+                                                                modifier = Modifier
+                                                                    .weight(1f)
+                                                                    .clickable {
+                                                                        expandedChapters = if (chExp) expandedChapters - chapter.id else expandedChapters + chapter.id
+                                                                    }
+                                                                    .padding(horizontal = 6.dp)
+                                                            ) {
+                                                                Text("${chapter.title}  ${if (chExp) "⌄" else "›"}", fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
+                                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                                    LinearProgressIndicator(
+                                                                        progress = { chapter.progressFraction().coerceIn(0f, 1f) },
+                                                                        modifier = Modifier.width(64.dp).height(3.5.dp),
+                                                                        color = c.accent,
+                                                                        trackColor = c.sunk
+                                                                    )
+                                                                    Text("$chPct% · ${formatCompactHm(chapter.totalSeconds())}", fontSize = 10.sp, color = c.textSecondary)
+                                                                }
+                                                            }
+                                                            IconButton(
+                                                                onClick = {
+                                                                    viewModel.startFocusForSyllabusItem(unit.id, chapter.id, null, chapter.title, subj)
+                                                                    Toast.makeText(context, "Timer running: ${chapter.title}", Toast.LENGTH_SHORT).show()
+                                                                },
+                                                                modifier = Modifier.size(26.dp)
+                                                            ) { Icon(Icons.Default.PlayArrow, contentDescription = "Focus Chapter", tint = BankerEmerald, modifier = Modifier.size(17.dp)) }
+                                                            IconButton(
+                                                                onClick = {
+                                                                    optionsMenuTarget = Triple(unit.id, chapter.id, null)
+                                                                    optionsMenuTitle = chapter.title
+                                                                },
+                                                                modifier = Modifier.size(26.dp)
+                                                            ) { Icon(Icons.Default.MoreVert, contentDescription = "Chapter Options", tint = c.textSecondary, modifier = Modifier.size(16.dp)) }
+                                                        }
+
+                                                        // LEVEL 3: TOPICS UNDER CHAPTER
+                                                        if (chExp) {
+                                                            chapter.topics.forEach { topic ->
+                                                                Row(
+                                                                    Modifier
+                                                                        .fillMaxWidth()
+                                                                        .padding(start = 18.dp, top = 2.dp, bottom = 2.dp),
+                                                                    verticalAlignment = Alignment.CenterVertically
+                                                                ) {
+                                                                    IconButton(
+                                                                        onClick = { viewModel.toggleSyllabusTopicComplete(unit.id, chapter.id, topic.id) },
+                                                                        modifier = Modifier.size(24.dp)
+                                                                    ) {
+                                                                        Icon(
+                                                                            imageVector = if (topic.isCompleted) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                                                                            contentDescription = "Complete Topic",
+                                                                            tint = if (topic.isCompleted) BankerEmerald else c.textSecondary,
+                                                                            modifier = Modifier.size(17.dp)
+                                                                        )
+                                                                    }
+                                                                    Column(Modifier.weight(1f).padding(horizontal = 6.dp)) {
+                                                                        Text(topic.title, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                                                        Text(
+                                                                            "${if (topic.isCompleted) "100%" else "0%"} · ${formatCompactHm(topic.cumulativeSeconds)}",
+                                                                            fontSize = 10.sp,
+                                                                            color = if (topic.isCompleted) BankerEmerald else c.textSecondary
+                                                                        )
+                                                                    }
+                                                                    IconButton(
+                                                                        onClick = {
+                                                                            viewModel.startFocusForSyllabusItem(unit.id, chapter.id, topic.id, topic.title, subj)
+                                                                            Toast.makeText(context, "Timer running: ${topic.title}", Toast.LENGTH_SHORT).show()
+                                                                        },
+                                                                        modifier = Modifier.size(24.dp)
+                                                                    ) { Icon(Icons.Default.PlayArrow, contentDescription = "Focus Topic", tint = BankerEmerald, modifier = Modifier.size(16.dp)) }
+                                                                    IconButton(
+                                                                        onClick = {
+                                                                            optionsMenuTarget = Triple(unit.id, chapter.id, topic.id)
+                                                                            optionsMenuTitle = topic.title
+                                                                        },
+                                                                        modifier = Modifier.size(24.dp)
+                                                                    ) { Icon(Icons.Default.MoreVert, contentDescription = "Topic Options", tint = c.textSecondary, modifier = Modifier.size(15.dp)) }
+                                                                }
+                                                            }
+                                                            TextButton(
+                                                                onClick = {
+                                                                    addDialogMode = "TOPIC"
+                                                                    addTargetUnitId = unit.id
+                                                                    addTargetChapterId = chapter.id
+                                                                    addTitleInput = ""
+                                                                },
+                                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                                                modifier = Modifier.padding(start = 18.dp)
+                                                            ) { Text("+ Add New Topic", fontSize = 11.5.sp, color = c.accent, fontWeight = FontWeight.SemiBold) }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            TextButton(
+                                                onClick = {
+                                                    addDialogMode = "CHAPTER"
+                                                    addTargetUnitId = unit.id
+                                                    addTitleInput = ""
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                                modifier = Modifier.padding(start = 12.dp)
+                                            ) { Text("+ Add New Chapter", fontSize = 11.5.sp, color = BankerEmerald, fontWeight = FontWeight.SemiBold) }
+                                        }
+                                    }
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    addDialogMode = "UNIT"
+                                    addTargetSubject = subj
+                                    addTitleInput = ""
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("+ Add New Unit to ${subj.shortLabel}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                        }
                     }
                 }
             }
+        }
 
-            // Concept Learning: Add Dynamic Topic
-            item {
-                OpalCard {
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Concept Learning · Add Topic (${subject.label})", fontWeight = FontWeight.Bold)
-                        OutlinedTextField(
-                            value = newTopicTitle,
-                            onValueChange = { newTopicTitle = it },
-                            label = { Text("Topic Name (e.g., Mensuration, Para Jumbles)") },
-                            modifier = Modifier.fillMaxWidth()
+        // Mini Active Syllabus Timer Bar pinned at bottom when a topic/chapter/unit timer is active
+        state.activeSyllabusTarget?.let { activeTarget ->
+            Surface(
+                color = c.surfaceElevated,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.5.dp, BankerEmerald),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+            ) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenTimerTab() }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(activeTarget.title, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
+                        Text(
+                            "${activeTarget.subject.shortLabel} · ${formatHhMmSs(state.timerSeconds)}",
+                            fontSize = 12.sp,
+                            color = BankerGold,
+                            fontWeight = FontWeight.Bold
                         )
-                        OutlinedTextField(
-                            value = targetDays,
-                            onValueChange = { targetDays = it.filter { ch -> ch.isDigit() } },
-                            label = { Text("Target Days from Today") },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Button(onClick = {
-                            val days = targetDays.toLongOrNull() ?: 3L
-                            val today = LocalDate.now()
-                            viewModel.addDynamicTopic(subject, newTopicTitle, today.toString(), today.plusDays(days).toString())
-                            newTopicTitle = ""
-                        }) { Text("Add Topic") }
                     }
-                }
-            }
-
-            // Bug #7 Fix: Concept Learning Topic Cards with Edit & Delete buttons
-            items(subjectTopics, key = { it.id }) { topic ->
-                val daysLeft = topic.daysRemaining()
-                OpalCard {
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text(topic.title, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                            IconButton(
-                                onClick = {
-                                    editDialogTopic = topic
-                                    editTitleInput = topic.title
-                                    editTargetDateInput = topic.targetEndDateIso
-                                },
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Icon(Icons.Default.Edit, contentDescription = "Edit topic", tint = LocalBankerColors.current.accent, modifier = Modifier.size(18.dp))
-                            }
-                            IconButton(
-                                onClick = {
-                                    viewModel.deleteTopic(topic.id)
-                                    Toast.makeText(context, "Deleted '${topic.title}'", Toast.LENGTH_SHORT).show()
-                                },
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Icon(Icons.Default.Delete, contentDescription = "Delete topic", tint = BankerDanger, modifier = Modifier.size(18.dp))
-                            }
-                            Checkbox(
-                                checked = topic.isCompleted,
-                                onCheckedChange = { viewModel.toggleTopicComplete(topic.id) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { viewModel.toggleTimerRunning() }, modifier = Modifier.size(34.dp)) {
+                            Icon(
+                                imageVector = if (state.isTimerRunning) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                contentDescription = "Pause/Resume",
+                                tint = BankerEmerald
                             )
                         }
-                        Text("Start: ${topic.startDateIso} • Target End: ${topic.targetEndDateIso}", fontSize = 12.sp, color = LocalBankerColors.current.textSecondary)
-                        val mins = topic.cumulativeSeconds / 60
-                        val countdownText = when {
-                            topic.isCompleted -> "Completed • Total Study Time: $mins min"
-                            daysLeft < 0 -> "Overdue by ${-daysLeft} day(s) • Logged: $mins min"
-                            else -> "Countdown: $daysLeft day(s) left • Logged: $mins min"
+                        IconButton(onClick = { viewModel.setFlipClockFullscreen(true) }, modifier = Modifier.size(34.dp)) {
+                            Icon(Icons.Default.Fullscreen, contentDescription = "Flip Clock", tint = BankerGold)
                         }
-                        Text(countdownText, fontSize = 13.sp, color = if (topic.isOverdue()) BankerDanger else BankerEmerald, fontWeight = FontWeight.SemiBold)
-                        if (topic.isOverdue()) {
-                            OutlinedButton(onClick = { delayDialogTopic = topic; delayReasonInput = topic.delayReason }) {
-                                Text("Log Delay Reason & Run AI Root-Cause Analyzer")
-                            }
-                        }
-                        if (topic.aiCorrectionPlan.isNotBlank()) {
-                            OpenUiRenderer(openUiLang = topic.aiCorrectionPlan)
+                        IconButton(onClick = { viewModel.clearActiveSyllabusTarget() }, modifier = Modifier.size(34.dp)) {
+                            Icon(Icons.Default.Close, contentDescription = "Stop Focus", tint = BankerDanger)
                         }
                     }
                 }
@@ -892,49 +1153,113 @@ private fun SubjectStudyScreen(
         }
     }
 
-    if (editDialogTopic != null) {
+    // Add Unit / Chapter / Topic / Add Below Dialog
+    if (addDialogMode != null) {
+        val labelTitle = when (addDialogMode) {
+            "UNIT" -> "Add New Unit (${addTargetSubject.shortLabel})"
+            "CHAPTER" -> "Add New Chapter"
+            "TOPIC" -> "Add New Topic"
+            else -> "Add Item Below"
+        }
         AlertDialog(
-            onDismissRequest = { editDialogTopic = null },
-            title = { Text("Edit Concept Topic") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = editTitleInput, onValueChange = { editTitleInput = it }, label = { Text("Topic Name") }, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = editTargetDateInput, onValueChange = { editTargetDateInput = it }, label = { Text("Target End Date (YYYY-MM-DD)") }, modifier = Modifier.fillMaxWidth())
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    editDialogTopic?.let { viewModel.editTopic(it.id, editTitleInput, editTargetDateInput) }
-                    editDialogTopic = null
-                    Toast.makeText(context, "Topic updated!", Toast.LENGTH_SHORT).show()
-                }) { Text("Save") }
-            },
-            dismissButton = {
-                TextButton(onClick = { editDialogTopic = null }) { Text("Cancel") }
-            }
-        )
-    }
-
-    if (delayDialogTopic != null) {
-        AlertDialog(
-            onDismissRequest = { delayDialogTopic = null },
-            title = { Text("Why was '${delayDialogTopic?.title}' delayed?") },
+            onDismissRequest = { addDialogMode = null },
+            title = { Text(labelTitle, fontWeight = FontWeight.Bold) },
             text = {
                 OutlinedTextField(
-                    value = delayReasonInput,
-                    onValueChange = { delayReasonInput = it },
-                    label = { Text("Enter delay reason") },
+                    value = addTitleInput,
+                    onValueChange = { addTitleInput = it },
+                    label = { Text("Enter name (e.g., Table DI, Practice)") },
+                    singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
             },
             confirmButton = {
-                Button(onClick = {
-                    delayDialogTopic?.let { viewModel.logDelayReasonAndAnalyze(it.id, delayReasonInput) }
-                    delayDialogTopic = null
-                }) { Text("Analyze Root Cause") }
+                Button(
+                    onClick = {
+                        when (addDialogMode) {
+                            "UNIT" -> viewModel.addSyllabusUnit(addTargetSubject, addTitleInput)
+                            "CHAPTER" -> viewModel.addSyllabusChapter(addTargetUnitId, addTitleInput)
+                            "TOPIC" -> addTargetChapterId?.let { chId -> viewModel.addSyllabusTopic(addTargetUnitId, chId, addTitleInput) }
+                            "BELOW" -> viewModel.addSyllabusItemBelow(addTargetUnitId, addTargetChapterId, addTargetTopicId, addTitleInput)
+                        }
+                        addDialogMode = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = BankerEmerald)
+                ) { Text("Add") }
             },
             dismissButton = {
-                TextButton(onClick = { delayDialogTopic = null }) { Text("Cancel") }
+                OutlinedButton(onClick = { addDialogMode = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    // Options Dialog (⋮): + Add Below, Edit, Delete
+    optionsMenuTarget?.let { (uId, chId, tpId) ->
+        AlertDialog(
+            onDismissRequest = { optionsMenuTarget = null },
+            title = { Text(optionsMenuTitle, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            addTargetUnitId = uId
+                            addTargetChapterId = chId
+                            addTargetTopicId = tpId
+                            addTitleInput = ""
+                            addDialogMode = "BELOW"
+                            optionsMenuTarget = null
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("+ Add Below") }
+                    OutlinedButton(
+                        onClick = {
+                            editDialogTarget = Triple(uId, chId, tpId)
+                            editTitleInput = optionsMenuTitle
+                            optionsMenuTarget = null
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("✎ Edit Name") }
+                    Button(
+                        onClick = {
+                            viewModel.deleteSyllabusItem(uId, chId, tpId)
+                            optionsMenuTarget = null
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = BankerDanger),
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("🗑 Delete") }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { optionsMenuTarget = null }) { Text("Close") }
+            }
+        )
+    }
+
+    // Edit Name Dialog
+    editDialogTarget?.let { (uId, chId, tpId) ->
+        AlertDialog(
+            onDismissRequest = { editDialogTarget = null },
+            title = { Text("Edit Name", fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = editTitleInput,
+                    onValueChange = { editTitleInput = it },
+                    label = { Text("New Title") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.editSyllabusItem(uId, chId, tpId, editTitleInput)
+                        editDialogTarget = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = BankerEmerald)
+                ) { Text("Save") }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { editDialogTarget = null }) { Text("Cancel") }
             }
         )
     }
@@ -946,81 +1271,384 @@ private fun TimerScreen(
     viewModel: BankerViewModel,
     onLaunchFloatingTimer: (Long, Boolean) -> Unit
 ) {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(20.dp),
+    val c = LocalBankerColors.current
+    var showAddTimerDialog by remember { mutableStateOf(false) }
+    var newLabel by remember { mutableStateOf("") }
+    var newH by remember { mutableIntStateOf(0) }
+    var newM by remember { mutableIntStateOf(15) }
+    var newS by remember { mutableIntStateOf(0) }
+    var newRingtone by remember { mutableStateOf("Default alarm sound") }
+
+    // Smooth visual centiseconds when Stopwatch is running
+    var stopwatchCentis by remember { mutableIntStateOf(0) }
+    LaunchedEffect(state.isTimerRunning, state.timerMode) {
+        if (state.isTimerRunning && state.timerMode == TimerMode.STOPWATCH) {
+            while (true) {
+                delay(50L)
+                stopwatchCentis = (stopwatchCentis + 5) % 100
+            }
+        } else {
+            stopwatchCentis = 0
+        }
+    }
+
+    val curH = (state.timerSeconds / 3600L).toInt()
+    val curM = ((state.timerSeconds % 3600L) / 60L).toInt()
+    val curS = (state.timerSeconds % 60L).toInt()
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text("Focus Timer & Floating Bubble", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            TimerMode.entries.forEach { mode ->
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Timer & Stopwatch", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                IconButton(onClick = { viewModel.setFlipClockFullscreen(true) }) {
+                    Icon(Icons.Default.Fullscreen, contentDescription = "Full-Screen Flip Clock", tint = BankerGold)
+                }
+            }
+        }
+
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 FilterChip(
-                    selected = state.timerMode == mode,
-                    onClick = { viewModel.setTimerMode(mode) },
-                    label = { Text(mode.label) }
+                    selected = state.timerMode == TimerMode.POMODORO_25,
+                    onClick = { viewModel.setTimerMode(TimerMode.POMODORO_25) },
+                    label = { Text("Timer") }
+                )
+                FilterChip(
+                    selected = state.timerMode == TimerMode.STOPWATCH,
+                    onClick = { viewModel.setTimerMode(TimerMode.STOPWATCH) },
+                    label = { Text("Stopwatch") }
                 )
             }
         }
 
-        val mins = state.timerSeconds / 60
-        val secs = state.timerSeconds % 60
-        val maxSec = if (state.timerMode == TimerMode.POMODORO_25) 1500f else 3600f
-        val progress = (state.timerSeconds.toFloat() / maxSec).coerceIn(0.02f, 1f)
-        OpalFocusTimerRing(
-            timeText = String.format("%02d:%02d", mins, secs),
-            progressFraction = progress,
-            isRunning = state.isTimerRunning
-        )
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            OutlinedButton(onClick = { viewModel.adjustTimerMinutes(-1) }) {
-                Icon(Icons.Default.Remove, contentDescription = "Decrease 1 min")
-                Spacer(Modifier.width(4.dp))
-                Text("-1 min")
+        if (state.activeSyllabusTarget != null || state.selectedTimerLabel.isNotBlank()) {
+            item {
+                Text(
+                    text = state.activeSyllabusTarget?.let { "🎯 Focusing: ${it.subject.shortLabel} · ${it.title}" }
+                        ?: "⏱ ${state.selectedTimerLabel}",
+                    fontSize = 12.5.sp,
+                    color = c.accent,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
-            OutlinedButton(onClick = { viewModel.adjustTimerMinutes(1) }) {
-                Icon(Icons.Default.Add, contentDescription = "Increase 1 min")
-                Spacer(Modifier.width(4.dp))
-                Text("+1 min")
+        }
+
+        // Main Dial (Timer HH:MM:SS or Stopwatch MM:SS.cc)
+        item {
+            val maxSec = if (state.timerMode == TimerMode.POMODORO_25) {
+                state.selectedTimerInitialSeconds.coerceAtLeast(60L).toFloat()
+            } else 3600f
+            val progress = (state.timerSeconds.toFloat() / maxSec).coerceIn(0.02f, 1f)
+            val dialText = if (state.timerMode == TimerMode.STOPWATCH) {
+                String.format("%02d:%02d.%02d", state.timerSeconds / 60L, state.timerSeconds % 60L, stopwatchCentis)
+            } else {
+                formatHhMmSs(state.timerSeconds)
+            }
+            OpalFocusTimerRing(
+                timeText = dialText,
+                progressFraction = progress,
+                isRunning = state.isTimerRunning
+            )
+        }
+
+        // Interactive HH : MM : SS Wheel/Stepper Picker when Timer is not running
+        if (state.timerMode == TimerMode.POMODORO_25 && !state.isTimerRunning) {
+            item {
+                OpalCard {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Set Duration (HH : MM : SS)", fontSize = 12.sp, color = c.textSecondary, fontWeight = FontWeight.SemiBold)
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TimerWheelColumn(
+                                label = "Hours",
+                                value = curH,
+                                onUp = { viewModel.setCustomTimerDuration((curH + 1) % 24, curM, curS, state.selectedTimerLabel) },
+                                onDown = { viewModel.setCustomTimerDuration((curH + 23) % 24, curM, curS, state.selectedTimerLabel) }
+                            )
+                            Text(":", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = c.textSecondary)
+                            TimerWheelColumn(
+                                label = "Min",
+                                value = curM,
+                                onUp = { viewModel.setCustomTimerDuration(curH, (curM + 1) % 60, curS, state.selectedTimerLabel) },
+                                onDown = { viewModel.setCustomTimerDuration(curH, (curM + 59) % 60, curS, state.selectedTimerLabel) }
+                            )
+                            Text(":", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = c.textSecondary)
+                            TimerWheelColumn(
+                                label = "Sec",
+                                value = curS,
+                                onUp = { viewModel.setCustomTimerDuration(curH, curM, (curS + 5) % 60, state.selectedTimerLabel) },
+                                onDown = { viewModel.setCustomTimerDuration(curH, curM, (curS + 55) % 60, state.selectedTimerLabel) }
+                            )
+                        }
+                    }
+                }
             }
         }
 
         if (state.isTimerAlarmRinging) {
-            Button(
-                onClick = { viewModel.stopTimerAlarm() },
-                colors = ButtonDefaults.buttonColors(containerColor = BankerDanger),
-                modifier = Modifier.fillMaxWidth()
+            item {
+                Button(
+                    onClick = { viewModel.stopTimerAlarm() },
+                    colors = ButtonDefaults.buttonColors(containerColor = BankerDanger),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.NotificationsOff, contentDescription = "Stop Alarm", modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Time's Up! Tap to Stop Alarm", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    onClick = { viewModel.toggleTimerRunning() },
+                    colors = ButtonDefaults.buttonColors(containerColor = if (state.isTimerRunning) BankerGold else BankerEmerald),
+                    modifier = Modifier.weight(1f)
+                ) { Text(if (state.isTimerRunning) "⏸ Pause" else "▶ Start", fontWeight = FontWeight.Bold) }
+                OutlinedButton(
+                    onClick = { viewModel.completeTimerSession() },
+                    modifier = Modifier.weight(1f)
+                ) { Text("Complete & Reset") }
+            }
+        }
+
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { onLaunchFloatingTimer(state.timerSeconds, state.timerMode == TimerMode.POMODORO_25) },
+                    colors = ButtonDefaults.buttonColors(containerColor = c.accent),
+                    modifier = Modifier.weight(1.3f)
+                ) { Text("Floating Bubble (Min/Max)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                OutlinedButton(
+                    onClick = { viewModel.setFlipClockFullscreen(true) },
+                    modifier = Modifier.weight(1f)
+                ) { Text("⛶ Flip Clock", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+            }
+        }
+
+        // Frequently Used Timers + "+ Add" Custom Timer
+        if (state.timerMode == TimerMode.POMODORO_25) {
+            item {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Frequently Used Timers", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    TextButton(onClick = {
+                        newLabel = ""
+                        newH = 0; newM = 15; newS = 0
+                        newRingtone = "Default alarm sound"
+                        showAddTimerDialog = true
+                    }) { Text("+ Add", fontWeight = FontWeight.Bold, color = BankerEmerald) }
+                }
+            }
+            items(state.customTimers, key = { it.id }) { preset ->
+                Surface(
+                    color = c.surfaceElevated,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (state.selectedTimerLabel == preset.label && state.selectedTimerInitialSeconds == preset.durationSeconds) BankerEmerald else c.border
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { viewModel.selectCustomTimerPreset(preset) }
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(preset.label, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                            Text(preset.ringtoneLabel, fontSize = 11.sp, color = c.textSecondary)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                formatHhMmSs(preset.durationSeconds),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                color = c.accent
+                            )
+                            IconButton(
+                                onClick = { viewModel.deleteCustomTimerPreset(preset.id) },
+                                modifier = Modifier.size(28.dp)
+                            ) { Icon(Icons.Default.Delete, contentDescription = "Delete preset", tint = BankerDanger, modifier = Modifier.size(16.dp)) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // "+ Add" Custom Timer Dialog (HH:MM:SS + Label + Ringtone)
+    if (showAddTimerDialog) {
+        AlertDialog(
+            onDismissRequest = { showAddTimerDialog = false },
+            title = { Text("Add Timer Preset", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                        TimerWheelColumn("H", newH, onUp = { newH = (newH + 1) % 24 }, onDown = { newH = (newH + 23) % 24 })
+                        Text(":", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        TimerWheelColumn("M", newM, onUp = { newM = (newM + 1) % 60 }, onDown = { newM = (newM + 59) % 60 })
+                        Text(":", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        TimerWheelColumn("S", newS, onUp = { newS = (newS + 5) % 60 }, onDown = { newS = (newS + 55) % 60 })
+                    }
+                    OutlinedTextField(
+                        value = newLabel,
+                        onValueChange = { newLabel = it },
+                        label = { Text("Label (e.g., speed math, 1 session)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text("Ringtone", fontSize = 11.5.sp, color = c.textSecondary, fontWeight = FontWeight.SemiBold)
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("Default alarm sound", "Gentle Chime", "Exam Bell").forEach { rt ->
+                            FilterChip(selected = newRingtone == rt, onClick = { newRingtone = rt }, label = { Text(rt, fontSize = 11.sp) })
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.addCustomTimerPreset(newLabel, newH, newM, newS, newRingtone)
+                        showAddTimerDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = BankerEmerald)
+                ) { Text("Save Timer") }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { showAddTimerDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun TimerWheelColumn(label: String, value: Int, onUp: () -> Unit, onDown: () -> Unit) {
+    val c = LocalBankerColors.current
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(label, fontSize = 10.5.sp, color = c.textSecondary)
+        IconButton(onClick = onUp, modifier = Modifier.size(32.dp)) {
+            Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Increase $label", tint = c.accent)
+        }
+        Surface(
+            color = c.sunk,
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, c.border)
+        ) {
+            Text(
+                String.format("%02d", value),
+                fontSize = 22.sp,
+                fontWeight = FontWeight.ExtraBold,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+            )
+        }
+        IconButton(onClick = onDown, modifier = Modifier.size(32.dp)) {
+            Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Decrease $label", tint = c.accent)
+        }
+    }
+}
+
+@Composable
+private fun FullScreenFlipClockOverlay(
+    state: BankerUiState,
+    viewModel: BankerViewModel
+) {
+    val h = (state.timerSeconds / 3600L).toInt()
+    val m = ((state.timerSeconds % 3600L) / 60L).toInt()
+    val s = (state.timerSeconds % 60L).toInt()
+    val title = state.activeSyllabusTarget?.title ?: state.selectedTimerLabel
+
+    Surface(
+        color = androidx.compose.ui.graphics.Color(0xFF0A0A0D),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    title.ifBlank { "Focus Session" },
+                    color = BankerGold,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp
+                )
+                IconButton(onClick = { viewModel.setFlipClockFullscreen(false) }) {
+                    Icon(Icons.Default.FullscreenExit, contentDescription = "Exit Flip Clock", tint = androidx.compose.ui.graphics.Color.White)
+                }
+            }
+
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Text(
+                    if (state.timerMode == TimerMode.POMODORO_25) "REMAINING" else "ELAPSED",
+                    color = androidx.compose.ui.graphics.Color(0xFF9CA3AF),
+                    fontSize = 12.sp,
+                    letterSpacing = 2.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    FlipDigitTile(String.format("%02d", h), "HRS")
+                    Text(":", color = BankerGold, fontSize = 36.sp, fontWeight = FontWeight.ExtraBold)
+                    FlipDigitTile(String.format("%02d", m), "MIN")
+                    Text(":", color = BankerGold, fontSize = 36.sp, fontWeight = FontWeight.ExtraBold)
+                    FlipDigitTile(String.format("%02d", s), "SEC")
+                }
+                if (state.isTimerAlarmRinging) {
+                    Button(
+                        onClick = { viewModel.stopTimerAlarm() },
+                        colors = ButtonDefaults.buttonColors(containerColor = BankerDanger)
+                    ) { Text("Stop Alarm", fontWeight = FontWeight.Bold) }
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Button(
+                    onClick = { viewModel.toggleTimerRunning() },
+                    colors = ButtonDefaults.buttonColors(containerColor = if (state.isTimerRunning) BankerGold else BankerEmerald)
+                ) { Text(if (state.isTimerRunning) "⏸ Pause" else "▶ Resume", fontWeight = FontWeight.Bold) }
+                OutlinedButton(onClick = { viewModel.setFlipClockFullscreen(false) }) {
+                    Text("Back to App", color = androidx.compose.ui.graphics.Color.White)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FlipDigitTile(digits: String, unit: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Surface(
+            color = androidx.compose.ui.graphics.Color(0xFF1A1B22),
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.5.dp, BankerGold.copy(alpha = 0.55f))
+        ) {
+            Box(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 20.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Default.NotificationsOff, contentDescription = "Stop Alarm", modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Time's Up! Tap to Stop Alarm", fontWeight = FontWeight.Bold)
-            }
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(onClick = { viewModel.toggleTimerRunning() }) {
-                Text(if (state.isTimerRunning) "Pause" else "Start")
-            }
-            OutlinedButton(onClick = { viewModel.completeTimerSession() }) {
-                Text("Complete & Reset")
-            }
-        }
-
-        Button(
-            onClick = { onLaunchFloatingTimer(state.timerSeconds, state.timerMode == TimerMode.POMODORO_25) },
-            colors = ButtonDefaults.buttonColors(containerColor = BankerEmerald)
-        ) { Text("Launch Floating Bubble (+ / - Controls)") }
-
-        HorizontalDivider()
-        Text("Attach Study Time to Topic:", fontWeight = FontWeight.SemiBold)
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(state.topics.filter { !it.isCompleted }) { topic ->
-                FilterChip(
-                    selected = state.activeTopicIdForTimer == topic.id,
-                    onClick = { viewModel.selectActiveTopicForTimer(topic.id) },
-                    label = { Text("${topic.subject.shortLabel}: ${topic.title} (${topic.cumulativeSeconds / 60}m)") }
+                Text(
+                    digits,
+                    color = BankerGold,
+                    fontSize = 44.sp,
+                    fontWeight = FontWeight.ExtraBold
                 )
             }
         }
+        Text(unit, color = androidx.compose.ui.graphics.Color(0xFF9CA3AF), fontSize = 10.sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -1142,7 +1770,7 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
     val c = LocalBankerColors.current
 
     // Feature #3: AI Tutor Auto Question Generator state
-    var materialType by remember { mutableStateOf("PDF / Notes") }
+    var materialType by remember { mutableStateOf("File") }
     var materialSubject by remember { mutableStateOf(Subject.QUANT) }
     var materialLinkInput by remember { mutableStateOf("") }
     var materialFileName by remember { mutableStateOf("") }
@@ -1158,6 +1786,8 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
     var expandInsights by remember { mutableStateOf(false) }
     var selectedHistoryRecord by remember { mutableStateOf<SavedAiQuizRecord?>(null) }
     var showMoreQuestionsDialog by remember { mutableStateOf(false) }
+    var showSubmitConfirmDialog by remember { mutableStateOf(false) }
+    var promptDraftInput by remember { mutableStateOf("") }
     var moreFocusAreas by remember { mutableStateOf(false) }
     var moreCount by remember { mutableIntStateOf(10) }
     var moreDifficulty by remember { mutableStateOf(QuizDifficulty.MEDIUM) }
@@ -1246,10 +1876,10 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
                             modifier = Modifier.size(32.dp)
                         ) { Icon(Icons.Default.Refresh, contentDescription = "Refresh AI Tutor", tint = c.accent, modifier = Modifier.size(18.dp)) }
                     }
-                    Text("Upload PDF/Notes or paste a YouTube link -> Auto-generate timed quizzes strictly from your material.", fontSize = 12.sp, color = c.textSecondary)
+                    Text("Upload File (max 100 MB), enter any Topic/Notes, Article Link, or YouTube URL to generate unique exam quizzes.", fontSize = 12.sp, color = c.textSecondary)
 
                     Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("PDF / Notes", "YouTube Link", "Paste Text").forEach { kind ->
+                        listOf("File", "Text", "Article Link", "YouTube").forEach { kind ->
                             FilterChip(selected = materialType == kind, onClick = { materialType = kind }, label = { Text(kind, fontSize = 12.sp) })
                         }
                     }
@@ -1260,11 +1890,11 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
                     }
 
                     val notesClipboard = LocalClipboardManager.current
-                    if (materialType == "PDF / Notes") {
+                    if (materialType == "File") {
                         OutlinedButton(
                             onClick = { docPicker.launch(arrayOf("application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "text/plain", "*/*")) },
                             modifier = Modifier.fillMaxWidth()
-                        ) { Text(if (materialFileName.isBlank()) "Attach PDF / Word / Text Chapter" else "Attached: $materialFileName") }
+                        ) { Text(if (materialFileName.isBlank()) "Upload PDF / PPT / Word / Image (Max 100 MB)" else "Attached: $materialFileName") }
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1276,7 +1906,7 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
                         }
                         Text(
                             text = if (materialLinkInput.isBlank()) {
-                                if (materialType == "Paste Text") "Paste chapter text below" else if (materialType == "YouTube Link") "YouTube URL & topic" else "Optional focus prompt / extra notes"
+                                when (materialType) { "Text" -> "Type a topic (e.g., Indian CMs) or paste notes"; "Article Link" -> "Paste public article URL"; "YouTube" -> "Paste YouTube video URL"; else -> "Optional focus prompt for attached file" }
                             } else "$wordCount words · ${materialLinkInput.length} chars",
                             fontSize = 11.sp,
                             color = c.textSecondary
@@ -1308,14 +1938,15 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
                         label = {
                             Text(
                                 when (materialType) {
-                                    "YouTube Link" -> "Paste YouTube Class URL & Topic"
-                                    "Paste Text" -> "Paste your notes or chapter text"
-                                    else -> "Focus instruction (e.g., idioms section) or extra notes"
+                                    "YouTube" -> "Paste YouTube video URL & optional topic"
+                                    "Article Link" -> "Paste web article URL (https://...)"
+                                    "Text" -> "Ask any topic (e.g., Make a quiz of CM names in India) or paste notes"
+                                    else -> "Focus instruction for attached file (e.g., idioms section)"
                                 }
                             )
                         },
-                        minLines = if (materialType == "Paste Text") 5 else 2,
-                        maxLines = if (materialType == "Paste Text") 9 else 5,
+                        minLines = if (materialType == "Text") 4 else 2,
+                        maxLines = if (materialType == "Text") 8 else 4,
                         modifier = Modifier.fillMaxWidth()
                     )
 
@@ -1324,7 +1955,7 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
                         fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = c.textSecondary
                     )
                     Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(5, 10, 15, 20, 30).forEach { n ->
+                        listOf(5, 10, 15, 20, 25, 30, 35, 40, 45, 50).forEach { n ->
                             FilterChip(selected = quizCount == n, onClick = { quizCount = n }, label = { Text("$n Qs", fontSize = 11.sp) })
                         }
                     }
@@ -1338,25 +1969,27 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
                             FilterChip(selected = quizType == t, onClick = { quizType = t }, label = { Text(t.label, fontSize = 11.sp) })
                         }
                     }
-                    // Video Feature: Output Language + Prompt Settings
-                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("Auto", "English", "Tamil", "Hindi").forEach { lang ->
-                            FilterChip(selected = quizOutputLang == lang, onClick = { quizOutputLang = lang }, label = { Text("Lang: $lang", fontSize = 11.sp) })
-                        }
+                    // Prompt Settings button (Language selector intentionally omitted per user preference)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
-                            selected = showPromptSettings || quizPromptSettings.isNotBlank(),
-                            onClick = { showPromptSettings = !showPromptSettings },
-                            label = { Text("⚙ Prompt Settings", fontSize = 11.sp) }
+                            selected = quizPromptSettings.isNotBlank(),
+                            onClick = {
+                                promptDraftInput = quizPromptSettings
+                                showPromptSettings = true
+                            },
+                            label = {
+                                Text(
+                                    if (quizPromptSettings.isBlank()) "⚙ Prompt Settings" else "⚙ Prompt Settings (Active)",
+                                    fontSize = 11.5.sp
+                                )
+                            }
                         )
-                    }
-                    if (showPromptSettings) {
-                        OutlinedTextField(
-                            value = quizPromptSettings,
-                            onValueChange = { quizPromptSettings = it },
-                            label = { Text("Custom Prompt Settings (e.g., Focus on dates, shortcuts, exam traps)") },
-                            modifier = Modifier.fillMaxWidth(),
-                            maxLines = 3
-                        )
+                        if (quizPromptSettings.isNotBlank()) {
+                            TextButton(
+                                onClick = { quizPromptSettings = "" },
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                            ) { Text("Clear", fontSize = 11.sp, color = BankerDanger) }
+                        }
                     }
 
                     if (state.materialError.isNotBlank()) {
@@ -1367,11 +2000,12 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
                             textAnswerInput = ""
                             reviewFilterTab = "All"
                             expandInsights = false
-                            val effectiveUri = if (materialType == "PDF / Notes") materialFileUri else null
+                            val effectiveUri = if (materialType == "File") materialFileUri else null
                             val effectiveLabel = when (materialType) {
-                                "PDF / Notes" -> materialFileName
-                                "Paste Text" -> "Pasted Chapter Notes"
-                                else -> "YouTube Class"
+                                "File" -> materialFileName.ifBlank { "Uploaded File" }
+                                "Text" -> materialLinkInput.trim().take(42).ifBlank { "Custom Topic Quiz" }
+                                "Article Link" -> "Article Quiz"
+                                else -> "YouTube Quiz"
                             }
                             viewModel.analyzeStudyMaterial(
                                 subject = materialSubject,
@@ -1578,7 +2212,7 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
                                         Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
                                                 Text("${origIdx + 1}. ${rq.question}", fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp, modifier = Modifier.weight(1f))
-                                                IconButton(onClick = { speakAloud(rq.question) }, modifier = Modifier.size(28.dp)) {
+                                                IconButton(onClick = { speakAloud(buildTtsQuestionWithOptions(rq)) }, modifier = Modifier.size(28.dp)) {
                                                     Icon(Icons.Default.VolumeUp, contentDescription = "Read Aloud", tint = c.accent, modifier = Modifier.size(16.dp))
                                                 }
                                             }
@@ -1630,7 +2264,7 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
                                             text = if (attempt != null) formatMmSs(attempt.durationSeconds) else formatMmSs(viewModel.materialElapsedSeconds.collectAsState().value),
                                             color = BankerGold, fontWeight = FontWeight.Bold, fontSize = 12.sp
                                         )
-                                        IconButton(onClick = { speakAloud(q.question) }, modifier = Modifier.size(28.dp)) {
+                                        IconButton(onClick = { speakAloud(buildTtsQuestionWithOptions(q)) }, modifier = Modifier.size(28.dp)) {
                                             Icon(Icons.Default.VolumeUp, contentDescription = "Read Question", tint = c.accent, modifier = Modifier.size(17.dp))
                                         }
                                     }
@@ -1649,7 +2283,9 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
                                         modifier = Modifier.weight(1.1f)
                                     ) { Text("Unanswered (${session.attempts.size}/${session.questions.size})", fontSize = 11.sp) }
                                     Button(
-                                        onClick = { viewModel.submitMaterialQuiz() },
+                                        onClick = {
+                                            if (session.attempts.size < session.questions.size) showSubmitConfirmDialog = true else viewModel.submitMaterialQuiz()
+                                        },
                                         colors = ButtonDefaults.buttonColors(containerColor = BankerGold),
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                         modifier = Modifier.weight(1f)
@@ -1710,7 +2346,9 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
                                             }
                                         } else {
                                             Button(
-                                                onClick = { viewModel.submitMaterialQuiz() },
+                                                onClick = {
+                                                    if (session.attempts.size < session.questions.size) showSubmitConfirmDialog = true else viewModel.submitMaterialQuiz()
+                                                },
                                                 colors = ButtonDefaults.buttonColors(containerColor = c.emerald),
                                                 modifier = Modifier.weight(1f)
                                             ) { Text("Submit & View Report ✓", fontWeight = FontWeight.Bold) }
@@ -2166,47 +2804,132 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
         )
     }
 
-    // Video 00:53-01:08: "+ More Question" Modal Dialog (Focus / Questions / Difficulty)
-    if (showMoreQuestionsDialog) {
+    // Auto-close More Questions dialog once generation finishes
+    LaunchedEffect(state.isGeneratingMore) {
+        if (!state.isGeneratingMore && showMoreQuestionsDialog && state.studyMaterialSession?.isSubmitted == false) {
+            showMoreQuestionsDialog = false
+        }
+    }
+
+    // Prompt Settings Modal Dialog (Clear / Cancel / Save)
+    if (showPromptSettings) {
         AlertDialog(
-            onDismissRequest = { showMoreQuestionsDialog = false },
-            title = { Text("Add More Questions", fontWeight = FontWeight.Bold) },
+            onDismissRequest = { showPromptSettings = false },
+            title = { Text("Prompt Settings", fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Focus", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.textSecondary)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = !moreFocusAreas, onClick = { moreFocusAreas = false }, label = { Text("All Topics", fontSize = 12.sp) })
-                        FilterChip(selected = moreFocusAreas, onClick = { moreFocusAreas = true }, label = { Text("Areas to Improve", fontSize = 12.sp) })
-                    }
-                    Text("Questions", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.textSecondary)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(5, 10, 15, 20).forEach { n ->
-                            FilterChip(selected = moreCount == n, onClick = { moreCount = n }, label = { Text("$n", fontSize = 12.sp) })
-                        }
-                    }
-                    Text("Difficulty Level", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.textSecondary)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        QuizDifficulty.entries.forEach { d ->
-                            FilterChip(selected = moreDifficulty == d, onClick = { moreDifficulty = d }, label = { Text(d.label, fontSize = 12.sp) })
-                        }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Add custom instructions for the AI quiz generator (e.g., focus on recent dates, exam traps, short tricks).", fontSize = 12.sp, color = c.textSecondary)
+                    OutlinedTextField(
+                        value = promptDraftInput,
+                        onValueChange = { promptDraftInput = it },
+                        label = { Text("Custom Prompt Instructions") },
+                        minLines = 3,
+                        maxLines = 6,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (promptDraftInput.isNotBlank()) {
+                        TextButton(
+                            onClick = { promptDraftInput = "" },
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                        ) { Text("Clear Text", color = BankerDanger, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
                     }
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        showMoreQuestionsDialog = false
+                        quizPromptSettings = promptDraftInput.trim()
+                        showPromptSettings = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = BankerEmerald)
+                ) { Text("Save") }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { showPromptSettings = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    // Confirm Submit Quiz Popup when unanswered questions remain
+    if (showSubmitConfirmDialog) {
+        val activeSess = state.studyMaterialSession
+        val unansweredRem = if (activeSess != null) (activeSess.questions.size - activeSess.attempts.size).coerceAtLeast(0) else 0
+        AlertDialog(
+            onDismissRequest = { showSubmitConfirmDialog = false },
+            title = { Text("Confirm Submit", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Are you sure you want to submit the quiz? You still have $unansweredRem unanswered question(s).",
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showSubmitConfirmDialog = false
+                        viewModel.submitMaterialQuiz()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = BankerEmerald)
+                ) { Text("Submit") }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { showSubmitConfirmDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    // "+ More Question" Modal Dialog with Live Generating (X%) inside modal
+    if (showMoreQuestionsDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!state.isGeneratingMore) showMoreQuestionsDialog = false },
+            title = { Text("Add More Questions", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Focus", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.textSecondary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = !moreFocusAreas, onClick = { if (!state.isGeneratingMore) moreFocusAreas = false }, label = { Text("All Topics", fontSize = 12.sp) })
+                        FilterChip(selected = moreFocusAreas, onClick = { if (!state.isGeneratingMore) moreFocusAreas = true }, label = { Text("Areas to Improve", fontSize = 12.sp) })
+                    }
+                    Text("Questions", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.textSecondary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(5, 10, 15, 20).forEach { n ->
+                            FilterChip(selected = moreCount == n, onClick = { if (!state.isGeneratingMore) moreCount = n }, label = { Text("$n", fontSize = 12.sp) })
+                        }
+                    }
+                    Text("Difficulty Level", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.textSecondary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        QuizDifficulty.entries.forEach { d ->
+                            FilterChip(selected = moreDifficulty == d, onClick = { if (!state.isGeneratingMore) moreDifficulty = d }, label = { Text(d.label, fontSize = 12.sp) })
+                        }
+                    }
+                    if (state.isGeneratingMore) {
+                        LinearProgressIndicator(
+                            progress = { (state.moreGenProgress / 100f).coerceIn(0.05f, 1f) },
+                            modifier = Modifier.fillMaxWidth().height(6.dp),
+                            color = BankerEmerald
+                        )
+                        Text("Generating (${state.moreGenProgress}%)...", fontSize = 12.sp, color = BankerEmerald, fontWeight = FontWeight.Bold)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
                         viewModel.generateMoreQuestionsForSession(
                             focusAreasToImprove = moreFocusAreas,
                             count = moreCount,
                             difficulty = moreDifficulty
                         )
                     },
+                    enabled = !state.isGeneratingMore,
                     colors = ButtonDefaults.buttonColors(containerColor = c.accent)
-                ) { Text("Generate") }
+                ) { Text(if (state.isGeneratingMore) "Generating (${state.moreGenProgress}%)" else "Generate") }
             },
             dismissButton = {
-                OutlinedButton(onClick = { showMoreQuestionsDialog = false }) { Text("Cancel") }
+                OutlinedButton(
+                    onClick = { showMoreQuestionsDialog = false },
+                    enabled = !state.isGeneratingMore
+                ) { Text("Cancel") }
             }
         )
     }
