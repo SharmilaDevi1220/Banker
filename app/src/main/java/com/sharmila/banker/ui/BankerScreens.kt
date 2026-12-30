@@ -1202,17 +1202,63 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
                         }
                     }
 
+                    val notesClipboard = LocalClipboardManager.current
                     if (materialType == "PDF / Notes") {
                         OutlinedButton(
                             onClick = { docPicker.launch(arrayOf("application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "text/plain", "*/*")) },
                             modifier = Modifier.fillMaxWidth()
                         ) { Text(if (materialFileName.isBlank()) "Attach PDF / Word / Text Chapter" else "Attached: $materialFileName") }
                     }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val wordCount = remember(materialLinkInput) {
+                            materialLinkInput.trim().split(Regex("\\s+")).count { it.isNotEmpty() }
+                        }
+                        Text(
+                            text = if (materialLinkInput.isBlank()) {
+                                if (materialType == "Paste Text") "Paste chapter text below" else if (materialType == "YouTube Link") "YouTube URL & topic" else "Optional focus prompt / extra notes"
+                            } else "$wordCount words · ${materialLinkInput.length} chars",
+                            fontSize = 11.sp,
+                            color = c.textSecondary
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            TextButton(
+                                onClick = {
+                                    val clip = notesClipboard.getText()?.text.orEmpty()
+                                    if (clip.isNotBlank()) {
+                                        materialLinkInput = clip
+                                        Toast.makeText(context, "Pasted ${clip.length} characters", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        Toast.makeText(context, "Clipboard is empty", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) { Text("Paste", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold) }
+                            if (materialLinkInput.isNotBlank()) {
+                                TextButton(
+                                    onClick = { materialLinkInput = "" },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                ) { Text("Clear", fontSize = 11.5.sp, color = BankerDanger) }
+                            }
+                        }
+                    }
                     OutlinedTextField(
                         value = materialLinkInput,
                         onValueChange = { materialLinkInput = it },
-                        label = { Text(if (materialType == "YouTube Link") "Paste YouTube Class URL & Topic" else "Paste your notes or chapter text") },
-                        minLines = 2,
+                        label = {
+                            Text(
+                                when (materialType) {
+                                    "YouTube Link" -> "Paste YouTube Class URL & Topic"
+                                    "Paste Text" -> "Paste your notes or chapter text"
+                                    else -> "Focus instruction (e.g., idioms section) or extra notes"
+                                }
+                            )
+                        },
+                        minLines = if (materialType == "Paste Text") 5 else 2,
+                        maxLines = if (materialType == "Paste Text") 9 else 5,
                         modifier = Modifier.fillMaxWidth()
                     )
 
@@ -1239,12 +1285,18 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
                     Button(
                         onClick = {
                             textAnswerInput = ""
+                            val effectiveUri = if (materialType == "PDF / Notes") materialFileUri else null
+                            val effectiveLabel = when (materialType) {
+                                "PDF / Notes" -> materialFileName
+                                "Paste Text" -> "Pasted Chapter Notes"
+                                else -> "YouTube Class"
+                            }
                             viewModel.analyzeStudyMaterial(
                                 subject = materialSubject,
-                                sourceLabel = materialFileName,
+                                sourceLabel = effectiveLabel,
                                 sourceType = materialType,
                                 linkOrNotes = materialLinkInput,
-                                fileUri = materialFileUri,
+                                fileUri = effectiveUri,
                                 questionCount = quizCount,
                                 difficulty = quizDifficulty,
                                 questionType = quizType
@@ -1380,6 +1432,7 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
                             onValueChange = { fcInputText = it },
                             label = { Text("YouTube link, topic (e.g., Seating Arrangement Rules), or paste notes") },
                             minLines = 2,
+                            maxLines = 6,
                             modifier = Modifier.fillMaxWidth()
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
