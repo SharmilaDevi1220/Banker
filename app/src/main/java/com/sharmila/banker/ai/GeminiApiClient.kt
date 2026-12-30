@@ -449,11 +449,16 @@ object GeminiApiClient {
         difficulty: QuizDifficulty = QuizDifficulty.MEDIUM,
         questionType: QuizQuestionType = QuizQuestionType.MCQ
     ): StudyMaterialAnalysisResult = withContext(Dispatchers.IO) {
+        val cleanNotes = linkOrNotes.trim()
         val extracted = if (fileUri != null) extractTextFromUri(context, fileUri, sourceLabel) else ""
         val combinedContext = buildString {
             append("Source: $sourceLabel ($sourceType)\n")
-            if (linkOrNotes.isNotBlank()) append("Notes/URL:\n$linkOrNotes\n")
-            if (extracted.isNotBlank()) append("Extracted Text:\n${extracted.take(8000)}\n")
+            if (fileUri != null && cleanNotes.isNotBlank()) {
+                append("USER FOCUS INSTRUCTION (MUST FOLLOW):\n${cleanNotes.take(4000)}\n")
+            } else if (cleanNotes.isNotBlank()) {
+                append("=== PASTED STUDY NOTES / CHAPTER TEXT ===\n${cleanNotes.take(30_000)}\n=== END OF PASTED NOTES ===\n")
+            }
+            if (extracted.isNotBlank()) append("Extracted Text:\n${extracted.take(12_000)}\n")
         }
 
         var apiErrorNote = ""
@@ -526,14 +531,21 @@ $combinedContext
                 if (aiRes.isSuccess) {
                     val parsed = parseStudyMaterialJson(aiRes.getOrThrow(), subject, questionType)
                     if (parsed != null) {
-                        val badge = if (hasBinaryAttachment && prepared != null) {
-                            val sizeLabel = if (prepared.sizeBytes >= 1024 * 1024) {
-                                String.format("%.1f MB", prepared.sizeBytes / (1024.0 * 1024.0))
-                            } else {
-                                "${(prepared.sizeBytes / 1024).coerceAtLeast(1)} KB"
+                        val badge = when {
+                            hasBinaryAttachment && prepared != null -> {
+                                val sizeLabel = if (prepared.sizeBytes >= 1024 * 1024) {
+                                    String.format("%.1f MB", prepared.sizeBytes / (1024.0 * 1024.0))
+                                } else {
+                                    "${(prepared.sizeBytes / 1024).coerceAtLeast(1)} KB"
+                                }
+                                "📄 Read attached file: $sourceLabel ($sizeLabel · ${cachedWorkingModel ?: "Gemini"})\n\n"
                             }
-                            "📄 Read attached file: $sourceLabel ($sizeLabel · ${cachedWorkingModel ?: "Gemini"})\n\n"
-                        } else ""
+                            cleanNotes.isNotBlank() -> {
+                                val wc = cleanNotes.split(Regex("\\s+")).count { it.isNotEmpty() }
+                                "📝 Read pasted notes ($wc words · ${cachedWorkingModel ?: "Gemini"})\n\n"
+                            }
+                            else -> ""
+                        }
                         return@withContext parsed.copy(simpleSummary = badge + parsed.simpleSummary)
                     }
                     apiErrorNote = "Gemini returned an unexpected format. Please tap Generate again."
@@ -544,9 +556,12 @@ $combinedContext
         }
 
         // Clean fallback (NEVER outputs binary PDF garbage!)
-        val sourceText = (extracted + "\n" + linkOrNotes).trim()
-        val sentences = sourceText.split(Regex("[.\\n!?]+"))
-            .map { it.trim() }
+        val notesForFallback = if (fileUri != null && cleanNotes.length < 80) "" else cleanNotes
+        val sourceText = (extracted + "\n" + notesForFallback).trim()
+        val rawLines = sourceText.split(Regex("[\\r\\n]+"))
+            .map { it.trim().replace(Regex("^[•\\-*\\d.)]+\\s*"), "") }
+            .filter { it.length >= 8 }
+        val sentences = (rawLines + sourceText.split(Regex("[.!?]+")).map { it.trim() })
             .filter { isReadableTextLine(it) }
             .distinct()
 
@@ -637,22 +652,59 @@ $combinedContext
                         )
                     }
                     QuizQuestionType.MCQ -> {
-                        val blanked = sent.replaceFirst(keyword, "______", ignoreCase = true)
-                        val distractors = listOf("Liquidity", "Provision", "Mandate", "Benchmark", "Ratio", "Threshold")
-                            .filterNot { it.equals(keyword, ignoreCase = true) }
-                            .take(3)
-                        val opts = listOf(keyword) + distractors
-                        out.add(
-                            McqQuestion(
-                                id = id, subject = subject,
-                                question = "Based on your material, complete the concept: $blanked",
-                                options = opts,
-                                correctIndex = 0,
-                                explanation = "Correct term: '$keyword'. Original line: $sent",
-                                topicTag = "Material MCQ",
-                                questionType = QuizQuestionType.MCQ
+                        val sepMatch = Regex("^(.{3,60}?)\\s*(?:[:\\-–—=]|means)\\s+(.{6,160})$", RegexOption.IGNORE_CASE).find(sent)
+                        if (sepMatch != null) {
+                            val term = sepMatch.groupValues[1].trim()
+                            val meaning = sepMatch.groupValues[2].trim()
+                            val otherMeanings = sentences
+                                .mapNotNull { s ->
+                                    val m = Regex("^(.{3,60}?)\\s*(?:[:\\-–—=]|means)\\s+(.{6,160})$", RegexOption.IGNORE_CASE).find(s)
+                                    m?.groupValues?.get(2)?.trim()
+                                }
+                                .filter { !it.equals(meaning, ignoreCase = true) && it.length >= 4 }
+                                .distinct()
+                                .shuffled()
+                                .take(3)
+                            val fallbackDistractors = listOf(
+                                "Opposite of what is stated in the notes",
+                                "An unrelated exception not mentioned here",
+                                "None of the above"
                             )
-                        )
+                            val distractors = (otherMeanings + fallbackDistractors).distinct().take(3)
+                            val opts = (listOf(meaning) + distractors).shuffled()
+                            out.add(
+                                McqQuestion(
+                                    id = id, subject = subject,
+                                    question = "According to your notes, what does '$term' mean / refer to?",
+                                    options = opts,
+                                    correctIndex = opts.indexOf(meaning).coerceAtLeast(0),
+                                    explanation = "From your notes: \"$sent\"",
+                                    topicTag = "Pasted Notes",
+                                    questionType = QuizQuestionType.MCQ
+                                )
+                            )
+                        } else {
+                            val blanked = sent.replaceFirst(keyword, "______", ignoreCase = true)
+                            val poolWords = sentences.flatMap { s ->
+                                s.split(Regex("\\s+")).filter { it.length >= 5 && it.all(Char::isLetter) }
+                            }.distinct().filterNot { it.equals(keyword, ignoreCase = true) }.shuffled().take(3)
+                            val distractors = (poolWords + listOf("Context", "Process", "Factor", "Principle"))
+                                .distinct()
+                                .filterNot { it.equals(keyword, ignoreCase = true) }
+                                .take(3)
+                            val opts = (listOf(keyword) + distractors).shuffled()
+                            out.add(
+                                McqQuestion(
+                                    id = id, subject = subject,
+                                    question = "Complete the statement from your notes: $blanked",
+                                    options = opts,
+                                    correctIndex = opts.indexOf(keyword).coerceAtLeast(0),
+                                    explanation = "From your notes: \"$sent\"",
+                                    topicTag = "Pasted Notes",
+                                    questionType = QuizQuestionType.MCQ
+                                )
+                            )
+                        }
                     }
                 }
             } else {
