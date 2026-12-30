@@ -37,7 +37,7 @@ jobs:
 
       - name: Build Banker Optimized Release APK
         run: |
-          TAG_NAME="${GITHUB_REF_NAME:-v2.1}"
+          TAG_NAME="${GITHUB_REF_NAME:-v3.0}"
           VER_NUM="${TAG_NAME#v}"
           IFS='.' read -r MAJ MIN PAT <<< "${VER_NUM}"
           MAJ=${MAJ:-2}; MIN=${MIN:-1}; PAT=${PAT:-0}
@@ -56,7 +56,7 @@ jobs:
 
       - name: Rename APK with version tag
         run: |
-          TAG_NAME="${GITHUB_REF_NAME:-v2.1}"
+          TAG_NAME="${GITHUB_REF_NAME:-v3.0}"
           cp app/build/outputs/apk/release/app-release.apk "Banker-${TAG_NAME}.apk"
 
       - name: Attach APK to GitHub Release
