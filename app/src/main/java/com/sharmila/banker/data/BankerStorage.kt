@@ -16,7 +16,9 @@ data class PersistedBankerData(
     val mistakeSheet: List<MistakeRecord> = emptyList(),
     val mockReports: List<MockTestReport> = emptyList(),
     val flashcards: List<FlashcardItem> = BankerRepository.initialFlashcards(),
-    val savedAiQuizzes: List<SavedAiQuizRecord> = emptyList()
+    val savedAiQuizzes: List<SavedAiQuizRecord> = emptyList(),
+    val customTimers: List<CustomTimerPreset> = BankerSeedDefaults.defaultCustomTimers(),
+    val syllabusUnits: List<SyllabusUnitItem> = BankerSeedDefaults.defaultSyllabusUnits()
 )
 
 class BankerStorage(context: Context) {
@@ -88,7 +90,24 @@ class BankerStorage(context: Context) {
                     strengths = q.strengths ?: emptyList(),
                     areasToImprove = q.areasToImprove ?: emptyList()
                 )
-            }
+            },
+            customTimers = (raw.customTimers ?: emptyList()).mapNotNull { t ->
+                if (t == null || t.label == null) null
+                else t.copy(ringtoneLabel = t.ringtoneLabel ?: "Default alarm sound")
+            }.ifEmpty { BankerSeedDefaults.defaultCustomTimers() },
+            syllabusUnits = (raw.syllabusUnits ?: emptyList()).mapNotNull { u ->
+                if (u == null || u.title == null || u.subject == null) null
+                else u.copy(
+                    chapters = (u.chapters ?: emptyList()).mapNotNull { ch ->
+                        if (ch == null || ch.title == null) null
+                        else ch.copy(
+                            topics = (ch.topics ?: emptyList()).mapNotNull { tp ->
+                                if (tp == null || tp.title == null) null else tp
+                            }
+                        )
+                    }
+                )
+            }.ifEmpty { BankerSeedDefaults.defaultSyllabusUnits() }
         )
     }
 
