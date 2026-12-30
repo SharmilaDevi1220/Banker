@@ -447,7 +447,10 @@ object GeminiApiClient {
         fileUri: Uri?,
         questionCount: Int = 5,
         difficulty: QuizDifficulty = QuizDifficulty.MEDIUM,
-        questionType: QuizQuestionType = QuizQuestionType.MCQ
+        questionType: QuizQuestionType = QuizQuestionType.MCQ,
+        outputLanguage: String = "Auto",
+        customPrompt: String = "",
+        focusWeakAreas: List<String> = emptyList()
     ): StudyMaterialAnalysisResult = withContext(Dispatchers.IO) {
         val cleanNotes = linkOrNotes.trim()
         val extracted = if (fileUri != null) extractTextFromUri(context, fileUri, sourceLabel) else ""
@@ -498,7 +501,9 @@ MANDATORY RULES:
                 val prompt = """
 Analyze the attached file / study material below and create $questionCount questions STRICTLY from this material ONLY.
 Do NOT ask general questions outside this material. Even if the user's selected tag is "${subject.label}", follow the ACTUAL content of the attached document above everything else.
-Settings: Count=$questionCount, Difficulty=${difficulty.label}, Type=$typeRule.
+Settings: Count=$questionCount, Difficulty=${difficulty.label}, OutputLanguage=$outputLanguage, Type=$typeRule.
+${if (customPrompt.isNotBlank()) "Custom Prompt Settings: $customPrompt" else ""}
+${if (focusWeakAreas.isNotEmpty()) "PRIORITY WEAK AREAS TO TARGET: ${focusWeakAreas.joinToString("; ")}" else ""}
 Return ONLY valid JSON matching this exact schema (summary MUST be a single string with bullet points separated by \n):
 {
   "summary": "• Bullet 1 from document\n• Bullet 2 from document\n• Bullet 3 from document\n• Bullet 4 from document\n• Bullet 5 from document",
@@ -787,6 +792,93 @@ $combinedContext
             if (summary.isBlank() || qs.isEmpty()) null
             else StudyMaterialAnalysisResult(simpleSummary = summary, questions = qs)
         }.getOrNull()
+    }
+
+    /**
+     * Generates NoteGPT-style Learning Insights (Strengths + Areas to Improve) after submitting an AI quiz.
+     */
+    suspend fun generateQuizLearningInsights(
+        apiKey: String,
+        aspirantName: String,
+        subject: Subject,
+        title: String,
+        questions: List<McqQuestion>,
+        attempts: Map<String, McqAttemptRecord>
+    ): Pair<List<String>, List<String>> = withContext(Dispatchers.IO) {
+        val correctQs = questions.filter { attempts[it.id]?.isCorrect == true }
+        val wrongQs = questions.filter { val a = attempts[it.id]; a != null && !a.isCorrect }
+        val unansweredQs = questions.filter { !attempts.containsKey(it.id) }
+
+        if (apiKey.isNotBlank() && questions.isNotEmpty()) {
+            val detailSummary = buildString {
+                append("Quiz: $title | Section: ${subject.label} | Score: ${correctQs.size}/${questions.size}\n")
+                append("CORRECT QUESTIONS:\n")
+                correctQs.take(12).forEachIndexed { idx, q ->
+                    append("${idx + 1}. [${q.topicTag}] ${q.question.take(110)} -> Correct: ${q.options.getOrElse(q.correctIndex) { q.expectedTextAnswer }}\n")
+                }
+                append("INCORRECT QUESTIONS:\n")
+                wrongQs.take(12).forEachIndexed { idx, q ->
+                    val chosen = attempts[q.id]?.selectedOption ?: -1
+                    val chosenText = q.options.getOrElse(chosen) { "Wrong answer" }
+                    val rightText = q.options.getOrElse(q.correctIndex) { q.expectedTextAnswer }
+                    append("${idx + 1}. [${q.topicTag}] ${q.question.take(110)} | User chose: $chosenText | Correct: $rightText\n")
+                }
+                if (unansweredQs.isNotEmpty()) {
+                    append("UNANSWERED: ${unansweredQs.size} questions (${unansweredQs.take(5).joinToString { it.topicTag }})\n")
+                }
+            }
+            val prompt = """
+Analyze $aspirantName's completed quiz below and return ONLY valid JSON:
+{
+  "strengths": [
+    "Title: Clear 2-sentence praise of specific concepts she answered correctly.",
+    "Title: Second strength based on her correct answers."
+  ],
+  "areasToImprove": [
+    "Title: Exact diagnosis of what she confused + a concrete memory tip to fix it.",
+    "Title: Second improvement area (or next-level challenge if 100%)."
+  ]
+}
+Quiz Performance Data:
+$detailSummary
+            """.trimIndent()
+
+            val aiRes = callGemini(apiKey, prompt, expectJson = true)
+            if (aiRes.isSuccess) {
+                val parsed = runCatching {
+                    val cleaned = aiRes.getOrThrow().trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+                    val obj = JSONObject(cleaned.substring(cleaned.indexOf('{'), cleaned.lastIndexOf('}') + 1))
+                    val sArr = obj.optJSONArray("strengths") ?: JSONArray()
+                    val wArr = obj.optJSONArray("areasToImprove") ?: JSONArray()
+                    val sList = (0 until sArr.length()).map { sArr.optString(it).trim() }.filter { it.isNotBlank() }
+                    val wList = (0 until wArr.length()).map { wArr.optString(it).trim() }.filter { it.isNotBlank() }
+                    if (sList.isNotEmpty() || wList.isNotEmpty()) sList to wList else null
+                }.getOrNull()
+                if (parsed != null) return@withContext parsed
+            }
+        }
+
+        // Clean structured fallback
+        val fallbackStrengths = if (correctQs.isNotEmpty()) {
+            correctQs.groupBy { it.topicTag }.entries.take(3).map { (tag, list) ->
+                "$tag (${list.size} right): Strong accuracy on ${list.first().question.take(75)}."
+            }
+        } else {
+            listOf("Attempted ${attempts.size}/${questions.size} questions — great start building test familiarity in ${subject.label}.")
+        }
+        val fallbackWeak = buildList {
+            wrongQs.take(3).forEach { q ->
+                val right = q.options.getOrElse(q.correctIndex) { q.expectedTextAnswer }
+                add("${q.topicTag}: Revise '${q.question.take(70)}' — correct answer is '$right'. ${q.explanation.take(90)}")
+            }
+            if (unansweredQs.isNotEmpty()) {
+                add("Unanswered Questions (${unansweredQs.size}): Practice pacing so you attempt every question in ${subject.label}.")
+            }
+            if (isEmpty()) {
+                add("100% Accuracy! Try generating '+ More Questions' at Hard difficulty to stretch your speed.")
+            }
+        }
+        fallbackStrengths to fallbackWeak
     }
 
     /**
