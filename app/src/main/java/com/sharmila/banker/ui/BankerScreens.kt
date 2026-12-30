@@ -4,7 +4,9 @@ import android.content.Context
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.speech.tts.TextToSpeech
 import android.widget.Toast
+import java.util.Locale
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -42,6 +44,36 @@ import com.sharmila.banker.viewmodel.BankerViewModel
 import kotlinx.coroutines.delay
 import java.io.File
 import java.time.LocalDate
+
+private fun formatMmSs(seconds: Long): String {
+    val safe = seconds.coerceAtLeast(0L)
+    val mins = safe / 60L
+    val secs = safe % 60L
+    return String.format("%02d:%02d sec", mins, secs)
+}
+
+@Composable
+private fun rememberBankerTts(): (String) -> Unit {
+    val context = LocalContext.current
+    val ttsHolder = remember { arrayOfNulls<TextToSpeech>(1) }
+    DisposableEffect(context) {
+        val engine = TextToSpeech(context) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                ttsHolder[0]?.language = Locale.US
+            }
+        }
+        ttsHolder[0] = engine
+        onDispose {
+            runCatching { engine.stop(); engine.shutdown() }
+            ttsHolder[0] = null
+        }
+    }
+    return { text ->
+        runCatching {
+            ttsHolder[0]?.speak(text.take(400), TextToSpeech.QUEUE_FLUSH, null, "banker_tts")
+        }
+    }
+}
 
 enum class BankerTab(val label: String) {
     DASHBOARD("Home"),
@@ -688,7 +720,7 @@ private fun SubjectStudyScreen(
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Text("⏱ ", fontSize = 12.sp)
                                             FinmaRollingDigits(
-                                                text = if (existingAttempt != null) "${existingAttempt.durationSeconds}s" else "${viewModel.mcqElapsedSeconds.collectAsState().value}s",
+                                                text = if (existingAttempt != null) formatMmSs(existingAttempt.durationSeconds) else formatMmSs(viewModel.mcqElapsedSeconds.collectAsState().value),
                                                 color = BankerGold, fontWeight = FontWeight.Bold, fontSize = 12.sp
                                             )
                                         }
@@ -720,7 +752,7 @@ private fun SubjectStudyScreen(
                                 if (state.mcqFeedback.isNotBlank()) {
                                     Text(state.mcqFeedback, fontSize = 13.sp, color = c.accent)
                                 } else if (existingAttempt != null) {
-                                    Text("Saved (${existingAttempt.durationSeconds}s) — ${currentMcq.explanation}", fontSize = 12.sp, color = c.textSecondary)
+                                    Text("Saved (${formatMmSs(existingAttempt.durationSeconds)}) — ${currentMcq.explanation}", fontSize = 12.sp, color = c.textSecondary)
                                 }
 
                                 // Bug #4 Fix: Show Formula + Step-by-Step Solution for Quant (both correct & incorrect!)
@@ -952,6 +984,18 @@ private fun TimerScreen(
             }
         }
 
+        if (state.isTimerAlarmRinging) {
+            Button(
+                onClick = { viewModel.stopTimerAlarm() },
+                colors = ButtonDefaults.buttonColors(containerColor = BankerDanger),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Default.NotificationsOff, contentDescription = "Stop Alarm", modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Time's Up! Tap to Stop Alarm", fontWeight = FontWeight.Bold)
+            }
+        }
+
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Button(onClick = { viewModel.toggleTimerRunning() }) {
                 Text(if (state.isTimerRunning) "Pause" else "Start")
@@ -1106,7 +1150,20 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
     var quizCount by remember { mutableIntStateOf(5) }
     var quizDifficulty by remember { mutableStateOf(QuizDifficulty.MEDIUM) }
     var quizType by remember { mutableStateOf(QuizQuestionType.MCQ) }
+    var quizOutputLang by remember { mutableStateOf("Auto") }
+    var quizPromptSettings by remember { mutableStateOf("") }
+    var showPromptSettings by remember { mutableStateOf(false) }
     var textAnswerInput by remember { mutableStateOf("") }
+    var reviewFilterTab by remember { mutableStateOf("All") }
+    var expandInsights by remember { mutableStateOf(false) }
+    var selectedHistoryRecord by remember { mutableStateOf<SavedAiQuizRecord?>(null) }
+    var showMoreQuestionsDialog by remember { mutableStateOf(false) }
+    var moreFocusAreas by remember { mutableStateOf(false) }
+    var moreCount by remember { mutableIntStateOf(10) }
+    var moreDifficulty by remember { mutableStateOf(QuizDifficulty.MEDIUM) }
+    val speakAloud = rememberBankerTts()
+    var fcSessionKnown by remember { mutableIntStateOf(0) }
+    var fcSessionReview by remember { mutableIntStateOf(0) }
 
     val docPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -1262,9 +1319,12 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    Text("Questions: $quizCount  ·  Difficulty: ${quizDifficulty.label}", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = c.textSecondary)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(5, 10, 20, 30).forEach { n ->
+                    Text(
+                        "Section: ${materialSubject.shortLabel} (logged for mistakes & accuracy) · $quizCount Qs · ${quizDifficulty.label}",
+                        fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = c.textSecondary
+                    )
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(5, 10, 15, 20, 30).forEach { n ->
                             FilterChip(selected = quizCount == n, onClick = { quizCount = n }, label = { Text("$n Qs", fontSize = 11.sp) })
                         }
                     }
@@ -1278,6 +1338,26 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
                             FilterChip(selected = quizType == t, onClick = { quizType = t }, label = { Text(t.label, fontSize = 11.sp) })
                         }
                     }
+                    // Video Feature: Output Language + Prompt Settings
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("Auto", "English", "Tamil", "Hindi").forEach { lang ->
+                            FilterChip(selected = quizOutputLang == lang, onClick = { quizOutputLang = lang }, label = { Text("Lang: $lang", fontSize = 11.sp) })
+                        }
+                        FilterChip(
+                            selected = showPromptSettings || quizPromptSettings.isNotBlank(),
+                            onClick = { showPromptSettings = !showPromptSettings },
+                            label = { Text("⚙ Prompt Settings", fontSize = 11.sp) }
+                        )
+                    }
+                    if (showPromptSettings) {
+                        OutlinedTextField(
+                            value = quizPromptSettings,
+                            onValueChange = { quizPromptSettings = it },
+                            label = { Text("Custom Prompt Settings (e.g., Focus on dates, shortcuts, exam traps)") },
+                            modifier = Modifier.fillMaxWidth(),
+                            maxLines = 3
+                        )
+                    }
 
                     if (state.materialError.isNotBlank()) {
                         Text(state.materialError, color = BankerDanger, fontSize = 12.sp)
@@ -1285,6 +1365,8 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
                     Button(
                         onClick = {
                             textAnswerInput = ""
+                            reviewFilterTab = "All"
+                            expandInsights = false
                             val effectiveUri = if (materialType == "PDF / Notes") materialFileUri else null
                             val effectiveLabel = when (materialType) {
                                 "PDF / Notes" -> materialFileName
@@ -1299,77 +1381,341 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
                                 fileUri = effectiveUri,
                                 questionCount = quizCount,
                                 difficulty = quizDifficulty,
-                                questionType = quizType
+                                questionType = quizType,
+                                outputLanguage = quizOutputLang,
+                                customPrompt = quizPromptSettings
                             )
                         },
                         enabled = !state.isAnalyzingMaterial,
                         colors = ButtonDefaults.buttonColors(containerColor = c.emerald),
                         modifier = Modifier.fillMaxWidth()
-                    ) { Text(if (state.isAnalyzingMaterial) "Generating Quiz..." else "Generate $quizCount ${quizType.label}") }
+                    ) {
+                        Text(
+                            if (state.isAnalyzingMaterial) "Generating Quiz... (${state.materialGenProgress}%)"
+                            else "Generate $quizCount ${quizType.label}"
+                        )
+                    }
+                    // Bug #1 Fix: Live Generation Progress Bar (7% -> 100%)
+                    if (state.isAnalyzingMaterial) {
+                        LinearProgressIndicator(
+                            progress = { (state.materialGenProgress / 100f).coerceIn(0.05f, 1f) },
+                            modifier = Modifier.fillMaxWidth().height(6.dp),
+                            color = c.emerald
+                        )
+                    }
+
+                    // Video 00:00-00:13: Saved Quiz History Carousel
+                    if (state.savedAiQuizzes.isNotEmpty()) {
+                        Text("Recent AI Quizzes (${state.savedAiQuizzes.size})", fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = c.textSecondary)
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            state.savedAiQuizzes.forEach { rec ->
+                                Surface(
+                                    color = c.sunk,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, c.border),
+                                    modifier = Modifier
+                                        .width(195.dp)
+                                        .clickable { selectedHistoryRecord = rec }
+                                ) {
+                                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(rec.title, fontWeight = FontWeight.Bold, fontSize = 12.5.sp, maxLines = 2)
+                                        Text(
+                                            "${rec.subject.shortLabel} · Latest accuracy: ${rec.latestAccuracyPct}%",
+                                            fontSize = 11.5.sp,
+                                            color = c.accent,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(rec.dateLabel, fontSize = 10.5.sp, color = c.textSecondary)
+                                            IconButton(
+                                                onClick = { viewModel.deleteSavedQuiz(rec.id) },
+                                                modifier = Modifier.size(24.dp)
+                                            ) {
+                                                Icon(Icons.Default.Delete, contentDescription = "Delete quiz", tint = BankerDanger, modifier = Modifier.size(15.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
 
                     state.studyMaterialSession?.let { session ->
                         HorizontalDivider(color = c.border)
                         Surface(color = c.sunk, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, c.border)) {
                             Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("Material Summary (${session.difficulty.label})", fontWeight = FontWeight.Bold, color = c.accent, fontSize = 12.5.sp)
+                                Text("Material Summary (${session.subject.shortLabel} · ${session.difficulty.label})", fontWeight = FontWeight.Bold, color = c.accent, fontSize = 12.5.sp)
                                 Text(session.simpleSummary, fontSize = 12.sp, lineHeight = 17.sp)
                             }
                         }
-                        val q = session.questions.getOrNull(session.currentQuestionIndex)
-                        if (q != null) {
-                            val attempt = session.attempts[q.id]
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Text("Q${session.currentQuestionIndex + 1}/${session.questions.size} · ${q.questionType.label}", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("⏱ ", fontSize = 12.sp)
-                                    FinmaRollingDigits(
-                                        text = if (attempt != null) "${attempt.durationSeconds}s" else "${viewModel.materialElapsedSeconds.collectAsState().value}s",
-                                        color = BankerGold, fontWeight = FontWeight.Bold, fontSize = 12.sp
-                                    )
+
+                        if (!session.isStarted && !session.isSubmitted) {
+                            // Bug #2 Fix: Explicit Start Quiz Gate before timer begins
+                            Surface(color = c.surfaceElevated, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, c.emerald.copy(alpha = 0.5f))) {
+                                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text("${session.questions.size} ${session.questionType.label} Ready (${session.subject.shortLabel})", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                    Text("Timer stays at 00:00 sec until you tap Start Quiz.", fontSize = 11.5.sp, color = c.textSecondary)
+                                    Button(
+                                        onClick = { viewModel.startMaterialQuiz() },
+                                        colors = ButtonDefaults.buttonColors(containerColor = c.emerald),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) { Text("▶ Start Quiz", fontWeight = FontWeight.Bold) }
                                 }
                             }
-                            Text(q.question, fontWeight = FontWeight.Medium, fontSize = 13.5.sp)
+                        } else if (session.isSubmitted) {
+                            // Feature #2 + Video 00:14-01:08: Full Post-Submit Overall Report, Learning Insights & Filterable My Test
+                            val totalQs = session.questions.size.coerceAtLeast(1)
+                            val correctCount = session.questions.count { session.attempts[it.id]?.isCorrect == true }
+                            val incorrectCount = session.questions.count { val a = session.attempts[it.id]; a != null && !a.isCorrect }
+                            val unansweredCount = session.questions.count { !session.attempts.containsKey(it.id) }
+                            val accPct = ((correctCount * 100.0) / totalQs).toInt()
 
-                            if (q.questionType == QuizQuestionType.MCQ || q.questionType == QuizQuestionType.TRUE_FALSE) {
-                                q.options.forEachIndexed { idx, opt ->
-                                    BrilliantSpringMcqOption(
-                                        optionIndex = idx,
-                                        optionText = opt,
-                                        chosenIndex = attempt?.selectedOption,
-                                        correctIndex = q.correctIndex,
-                                        onSelect = { viewModel.answerMaterialMcq(q, idx) }
-                                    )
+                            Surface(color = c.surfaceElevated, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, c.emerald.copy(alpha = 0.45f))) {
+                                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                if (accPct >= 75) "👋 Great job! Strong grip on this material."
+                                                else "💪 Good effort! Review your weak spots below.",
+                                                fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = c.textPrimary
+                                            )
+                                            Text(
+                                                "${session.subject.shortLabel} · Time: ${formatMmSs(session.totalElapsedSeconds)}",
+                                                fontSize = 11.5.sp, color = c.textSecondary
+                                            )
+                                        }
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            Text("$correctCount/${session.questions.size}", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = c.emerald)
+                                            Text("Accuracy $accPct%", fontWeight = FontWeight.Bold, fontSize = 11.5.sp, color = c.accent)
+                                        }
+                                    }
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(
+                                            onClick = { textAnswerInput = ""; viewModel.retakeActiveMaterialQuiz() },
+                                            modifier = Modifier.weight(1f)
+                                        ) { Text("↻ Retake Quiz", fontSize = 12.sp) }
+                                        Button(
+                                            onClick = {
+                                                moreFocusAreas = incorrectCount > 0
+                                                moreCount = 10
+                                                moreDifficulty = session.difficulty
+                                                showMoreQuestionsDialog = true
+                                            },
+                                            colors = ButtonDefaults.buttonColors(containerColor = c.accent),
+                                            modifier = Modifier.weight(1f)
+                                        ) { Text("+ More Question", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                                    }
                                 }
+                            }
+
+                            // Learning Insights Card (Strengths + Areas to Improve + Read More / Show Less)
+                            Surface(color = c.sunk, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, c.border)) {
+                                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("✨ Learning Insights", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = c.accent)
+                                    if (session.isLoadingInsights) {
+                                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(4.dp), color = c.accent)
+                                        Text("Generating AI Strengths & Areas to Improve...", fontSize = 11.5.sp, color = c.textSecondary)
+                                    } else {
+                                        if (session.strengths.isNotEmpty()) {
+                                            Text("Strengths", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = c.emerald)
+                                            val showS = if (expandInsights) session.strengths else session.strengths.take(1)
+                                            showS.forEachIndexed { idx, s ->
+                                                Text("${idx + 1}. $s", fontSize = 12.sp, lineHeight = 17.sp)
+                                            }
+                                        }
+                                        if (expandInsights && session.areasToImprove.isNotEmpty()) {
+                                            Spacer(Modifier.height(4.dp))
+                                            Text("Areas to Improve", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = BankerGold)
+                                            session.areasToImprove.forEachIndexed { idx, w ->
+                                                Text("${idx + 1}. $w", fontSize = 12.sp, lineHeight = 17.sp)
+                                            }
+                                        }
+                                        TextButton(
+                                            onClick = { expandInsights = !expandInsights },
+                                            modifier = Modifier.align(Alignment.CenterHorizontally)
+                                        ) {
+                                            Text(if (expandInsights) "Show Less ▲" else "Read More (Strengths & Areas to Improve) ▼", fontSize = 11.5.sp)
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Video 00:30-00:48: My Test Filterable Review (All / Correct / Incorrect / Unanswered)
+                            Text("My Test Review", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(
+                                    "All" to "All (${session.questions.size})",
+                                    "Correct" to "Correct ($correctCount)",
+                                    "Incorrect" to "Incorrect ($incorrectCount)",
+                                    "Unanswered" to "Unanswered ($unansweredCount)"
+                                ).forEach { (key, lbl) ->
+                                    FilterChip(selected = reviewFilterTab == key, onClick = { reviewFilterTab = key }, label = { Text(lbl, fontSize = 11.sp) })
+                                }
+                            }
+
+                            val filteredQs = session.questions.mapIndexed { idx, q -> idx to q }.filter { (_, q) ->
+                                val a = session.attempts[q.id]
+                                when (reviewFilterTab) {
+                                    "Correct" -> a?.isCorrect == true
+                                    "Incorrect" -> a != null && !a.isCorrect
+                                    "Unanswered" -> a == null
+                                    else -> true
+                                }
+                            }
+                            if (filteredQs.isEmpty()) {
+                                Text("No questions in '$reviewFilterTab'.", fontSize = 12.sp, color = c.textSecondary)
                             } else {
-                                OutlinedTextField(
-                                    value = textAnswerInput,
-                                    onValueChange = { textAnswerInput = it },
-                                    label = { Text("Type your answer") },
-                                    enabled = attempt == null,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    singleLine = true
-                                )
-                                if (attempt == null) {
-                                    Button(onClick = { viewModel.answerMaterialTextQuestion(q, textAnswerInput) }) {
-                                        Text("Check Answer")
+                                filteredQs.forEach { (origIdx, rq) ->
+                                    val a = session.attempts[rq.id]
+                                    Surface(color = c.sunk, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, c.border)) {
+                                        Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
+                                                Text("${origIdx + 1}. ${rq.question}", fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp, modifier = Modifier.weight(1f))
+                                                IconButton(onClick = { speakAloud(rq.question) }, modifier = Modifier.size(28.dp)) {
+                                                    Icon(Icons.Default.VolumeUp, contentDescription = "Read Aloud", tint = c.accent, modifier = Modifier.size(16.dp))
+                                                }
+                                            }
+                                            if (rq.options.isNotEmpty()) {
+                                                rq.options.forEachIndexed { oIdx, optText ->
+                                                    val isRight = oIdx == rq.correctIndex
+                                                    val isUserWrong = a != null && a.selectedOption == oIdx && !isRight
+                                                    val bgCol = when {
+                                                        isRight -> BankerEmerald.copy(alpha = 0.18f)
+                                                        isUserWrong -> BankerDanger.copy(alpha = 0.18f)
+                                                        else -> c.surfaceElevated
+                                                    }
+                                                    val borderCol = when {
+                                                        isRight -> BankerEmerald
+                                                        isUserWrong -> BankerDanger
+                                                        else -> c.border
+                                                    }
+                                                    Surface(color = bgCol, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, borderCol)) {
+                                                        Column(Modifier.fillMaxWidth().padding(8.dp)) {
+                                                            Text("${('A' + oIdx)}. $optText", fontSize = 12.sp, fontWeight = if (isRight || isUserWrong) FontWeight.Bold else FontWeight.Normal)
+                                                            if (isRight) Text("✓ Correct answer" + if (a?.selectedOption == oIdx) " (Your answer)" else "", fontSize = 10.5.sp, color = BankerEmerald)
+                                                            if (isUserWrong) Text("✕ Your answer", fontSize = 10.5.sp, color = BankerDanger)
+                                                        }
+                                                    }
+                                                }
+                                            } else {
+                                                Text("Correct Answer: ${rq.expectedTextAnswer}", fontSize = 12.sp, color = BankerEmerald, fontWeight = FontWeight.Bold)
+                                            }
+                                            Surface(color = c.surfaceElevated, shape = RoundedCornerShape(8.dp)) {
+                                                Column(Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    Text("AI Analysis", fontWeight = FontWeight.Bold, fontSize = 11.sp, color = c.accent)
+                                                    Text(rq.explanation, fontSize = 11.5.sp, lineHeight = 16.sp, color = c.textSecondary)
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
-
-                            if (state.materialFeedback.isNotBlank()) {
-                                Surface(color = c.sunk, shape = RoundedCornerShape(8.dp)) {
-                                    Text(state.materialFeedback, modifier = Modifier.padding(10.dp), fontSize = 12.sp, color = c.accent)
-                                }
-                            }
-
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (session.currentQuestionIndex > 0) {
-                                    OutlinedButton(onClick = { textAnswerInput = ""; viewModel.prevMaterialMcq() }, modifier = Modifier.weight(1f)) {
-                                        Text("← Prev")
+                        } else {
+                            // Active Quiz Screen (Bug #3 MM:SS sec, Feature #1 Pause & Submit, Video Speaker & Next Unanswered)
+                            val q = session.questions.getOrNull(session.currentQuestionIndex)
+                            if (q != null) {
+                                val attempt = session.attempts[q.id]
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Q${session.currentQuestionIndex + 1}/${session.questions.size} · ${session.subject.shortLabel}", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text("⏱ ", fontSize = 12.sp)
+                                        FinmaRollingDigits(
+                                            text = if (attempt != null) formatMmSs(attempt.durationSeconds) else formatMmSs(viewModel.materialElapsedSeconds.collectAsState().value),
+                                            color = BankerGold, fontWeight = FontWeight.Bold, fontSize = 12.sp
+                                        )
+                                        IconButton(onClick = { speakAloud(q.question) }, modifier = Modifier.size(28.dp)) {
+                                            Icon(Icons.Default.VolumeUp, contentDescription = "Read Question", tint = c.accent, modifier = Modifier.size(17.dp))
+                                        }
                                     }
                                 }
-                                Button(onClick = { textAnswerInput = ""; viewModel.nextMaterialMcq() }, modifier = Modifier.weight(1f)) {
-                                    Text("Next →")
+
+                                // Pause + Submit Test + Next Unanswered Bar
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    OutlinedButton(
+                                        onClick = { viewModel.togglePauseMaterialQuiz() },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text(if (session.isPaused) "▶ Resume" else "⏸ Pause", fontSize = 11.5.sp) }
+                                    OutlinedButton(
+                                        onClick = { textAnswerInput = ""; viewModel.jumpToNextUnansweredMaterialMcq() },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                        modifier = Modifier.weight(1.1f)
+                                    ) { Text("Unanswered (${session.attempts.size}/${session.questions.size})", fontSize = 11.sp) }
+                                    Button(
+                                        onClick = { viewModel.submitMaterialQuiz() },
+                                        colors = ButtonDefaults.buttonColors(containerColor = BankerGold),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("Submit", fontSize = 11.5.sp, fontWeight = FontWeight.Bold) }
+                                }
+
+                                if (session.isPaused) {
+                                    Surface(color = c.sunk, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, BankerGold)) {
+                                        Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text("⏸ Quiz Paused", fontWeight = FontWeight.Bold, color = BankerGold)
+                                            Text("Timer is frozen. Tap Resume whenever you're ready.", fontSize = 12.sp, color = c.textSecondary)
+                                        }
+                                    }
+                                } else {
+                                    Text(q.question, fontWeight = FontWeight.Medium, fontSize = 13.5.sp)
+
+                                    if (q.questionType == QuizQuestionType.MCQ || q.questionType == QuizQuestionType.TRUE_FALSE) {
+                                        q.options.forEachIndexed { idx, opt ->
+                                            BrilliantSpringMcqOption(
+                                                optionIndex = idx,
+                                                optionText = opt,
+                                                chosenIndex = attempt?.selectedOption,
+                                                correctIndex = q.correctIndex,
+                                                onSelect = { viewModel.answerMaterialMcq(q, idx) }
+                                            )
+                                        }
+                                    } else {
+                                        OutlinedTextField(
+                                            value = textAnswerInput,
+                                            onValueChange = { textAnswerInput = it },
+                                            label = { Text("Type your answer") },
+                                            enabled = attempt == null,
+                                            modifier = Modifier.fillMaxWidth(),
+                                            singleLine = true
+                                        )
+                                        if (attempt == null) {
+                                            Button(onClick = { viewModel.answerMaterialTextQuestion(q, textAnswerInput) }) {
+                                                Text("Check Answer")
+                                            }
+                                        }
+                                    }
+
+                                    if (state.materialFeedback.isNotBlank()) {
+                                        Surface(color = c.sunk, shape = RoundedCornerShape(8.dp)) {
+                                            Text(state.materialFeedback, modifier = Modifier.padding(10.dp), fontSize = 12.sp, color = c.accent)
+                                        }
+                                    }
+
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        if (session.currentQuestionIndex > 0) {
+                                            OutlinedButton(onClick = { textAnswerInput = ""; viewModel.prevMaterialMcq() }, modifier = Modifier.weight(1f)) {
+                                                Text("← Prev")
+                                            }
+                                        }
+                                        if (session.currentQuestionIndex < session.questions.lastIndex) {
+                                            Button(onClick = { textAnswerInput = ""; viewModel.nextMaterialMcq() }, modifier = Modifier.weight(1f)) {
+                                                Text("Next →")
+                                            }
+                                        } else {
+                                            Button(
+                                                onClick = { viewModel.submitMaterialQuiz() },
+                                                colors = ButtonDefaults.buttonColors(containerColor = c.emerald),
+                                                modifier = Modifier.weight(1f)
+                                            ) { Text("Submit & View Report ✓", fontWeight = FontWeight.Bold) }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1775,5 +2121,93 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
                 }
             }
         }
+    }
+
+    // Video 00:12-00:13: Quiz Record Popup (Time | Score | Accuracy + View Report + Retake Quiz)
+    selectedHistoryRecord?.let { rec ->
+        AlertDialog(
+            onDismissRequest = { selectedHistoryRecord = null },
+            title = { Text("Quiz Record · ${rec.subject.shortLabel}", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(rec.title, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Time", fontWeight = FontWeight.Bold, fontSize = 11.5.sp, color = c.textSecondary)
+                        Text("Score", fontWeight = FontWeight.Bold, fontSize = 11.5.sp, color = c.textSecondary)
+                        Text("Accuracy", fontWeight = FontWeight.Bold, fontSize = 11.5.sp, color = c.textSecondary)
+                    }
+                    HorizontalDivider()
+                    rec.attemptHistory.take(6).forEach { row ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(row.dateLabel, fontSize = 12.sp, color = c.accent)
+                            Text("${row.score}/${row.total}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text("${row.accuracyPct}%", fontSize = 12.sp, color = BankerEmerald, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.retakeSavedQuiz(rec)
+                        selectedHistoryRecord = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = c.accent)
+                ) { Text("↻ Retake Quiz") }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    onClick = {
+                        viewModel.openSavedQuizReport(rec)
+                        selectedHistoryRecord = null
+                    }
+                ) { Text("View Report") }
+            }
+        )
+    }
+
+    // Video 00:53-01:08: "+ More Question" Modal Dialog (Focus / Questions / Difficulty)
+    if (showMoreQuestionsDialog) {
+        AlertDialog(
+            onDismissRequest = { showMoreQuestionsDialog = false },
+            title = { Text("Add More Questions", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Focus", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.textSecondary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = !moreFocusAreas, onClick = { moreFocusAreas = false }, label = { Text("All Topics", fontSize = 12.sp) })
+                        FilterChip(selected = moreFocusAreas, onClick = { moreFocusAreas = true }, label = { Text("Areas to Improve", fontSize = 12.sp) })
+                    }
+                    Text("Questions", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.textSecondary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(5, 10, 15, 20).forEach { n ->
+                            FilterChip(selected = moreCount == n, onClick = { moreCount = n }, label = { Text("$n", fontSize = 12.sp) })
+                        }
+                    }
+                    Text("Difficulty Level", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.textSecondary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        QuizDifficulty.entries.forEach { d ->
+                            FilterChip(selected = moreDifficulty == d, onClick = { moreDifficulty = d }, label = { Text(d.label, fontSize = 12.sp) })
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showMoreQuestionsDialog = false
+                        viewModel.generateMoreQuestionsForSession(
+                            focusAreasToImprove = moreFocusAreas,
+                            count = moreCount,
+                            difficulty = moreDifficulty
+                        )
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = c.accent)
+                ) { Text("Generate") }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { showMoreQuestionsDialog = false }) { Text("Cancel") }
+            }
+        )
     }
 }
