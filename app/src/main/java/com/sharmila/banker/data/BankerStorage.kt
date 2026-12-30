@@ -15,7 +15,8 @@ data class PersistedBankerData(
     val revisionQueue: List<RevisionItem> = emptyList(),
     val mistakeSheet: List<MistakeRecord> = emptyList(),
     val mockReports: List<MockTestReport> = emptyList(),
-    val flashcards: List<FlashcardItem> = BankerRepository.initialFlashcards()
+    val flashcards: List<FlashcardItem> = BankerRepository.initialFlashcards(),
+    val savedAiQuizzes: List<SavedAiQuizRecord> = emptyList()
 )
 
 class BankerStorage(context: Context) {
@@ -73,7 +74,21 @@ class BankerStorage(context: Context) {
             revisionQueue = safeQueue,
             mistakeSheet = raw.mistakeSheet ?: emptyList(),
             mockReports = safeReports,
-            flashcards = safeCards
+            flashcards = safeCards,
+            savedAiQuizzes = (raw.savedAiQuizzes ?: emptyList()).mapNotNull { q ->
+                if (q == null || q.title == null || q.questions == null) null
+                else q.copy(
+                    subject = q.subject ?: Subject.QUANT,
+                    difficulty = q.difficulty ?: QuizDifficulty.MEDIUM,
+                    questionType = q.questionType ?: QuizQuestionType.MCQ,
+                    language = q.language ?: "Auto",
+                    customPrompt = q.customPrompt ?: "",
+                    attemptHistory = q.attemptHistory ?: emptyList(),
+                    lastAttempts = q.lastAttempts ?: emptyMap(),
+                    strengths = q.strengths ?: emptyList(),
+                    areasToImprove = q.areasToImprove ?: emptyList()
+                )
+            }
         )
     }
 
