@@ -219,6 +219,34 @@ data class MockTestReport(
     val dateIso: String = LocalDate.now().toString()
 )
 
+data class QuizAttemptSummary(
+    val dateLabel: String,
+    val score: Int,
+    val total: Int,
+    val accuracyPct: Int,
+    val durationSeconds: Long = 0L
+)
+
+data class SavedAiQuizRecord(
+    val id: String = UUID.randomUUID().toString(),
+    val title: String,
+    val subject: Subject,
+    val sourceType: String,
+    val simpleSummary: String,
+    val questions: List<McqQuestion>,
+    val difficulty: QuizDifficulty = QuizDifficulty.MEDIUM,
+    val questionType: QuizQuestionType = QuizQuestionType.MCQ,
+    val language: String = "Auto",
+    val customPrompt: String = "",
+    val latestAccuracyPct: Int = 0,
+    val latestScore: Int = 0,
+    val dateLabel: String = LocalDate.now().toString(),
+    val attemptHistory: List<QuizAttemptSummary> = emptyList(),
+    val lastAttempts: Map<String, McqAttemptRecord> = emptyMap(),
+    val strengths: List<String> = emptyList(),
+    val areasToImprove: List<String> = emptyList()
+)
+
 data class StudyMaterialSession(
     val id: String = UUID.randomUUID().toString(),
     val sourceLabel: String,
@@ -229,7 +257,17 @@ data class StudyMaterialSession(
     val difficulty: QuizDifficulty = QuizDifficulty.MEDIUM,
     val questionType: QuizQuestionType = QuizQuestionType.MCQ,
     val currentQuestionIndex: Int = 0,
-    val attempts: Map<String, McqAttemptRecord> = emptyMap()
+    val attempts: Map<String, McqAttemptRecord> = emptyMap(),
+    val isStarted: Boolean = false,
+    val isPaused: Boolean = false,
+    val isSubmitted: Boolean = false,
+    val totalElapsedSeconds: Long = 0L,
+    val language: String = "Auto",
+    val customPrompt: String = "",
+    val sourceNotesSnapshot: String = "",
+    val strengths: List<String> = emptyList(),
+    val areasToImprove: List<String> = emptyList(),
+    val isLoadingInsights: Boolean = false
 )
 
 data class UserProfile(
