@@ -45,13 +45,13 @@ data class BankerUiState(
     val showCelebrationBurst: Boolean = false,
     val moodEntries: List<MoodEntry> = emptyList(),
     val moodValidationError: String = "",
-    val hideMoodPreview: Boolean = false,
+    val hideMoodPreview: Boolean = true,
     val revisionQueue: List<RevisionItem> = emptyList(),
     val mistakeSheet: List<MistakeRecord> = emptyList(),
     val mockReports: List<MockTestReport> = emptyList(),
     val mockValidationError: String = "",
     val isAnalyzingMock: Boolean = false,
-    val hideMockPreview: Boolean = false,
+    val hideMockPreview: Boolean = true,
     val studyMaterialSession: StudyMaterialSession? = null,
     val savedAiQuizzes: List<SavedAiQuizRecord> = emptyList(),
     val isAnalyzingMaterial: Boolean = false,
@@ -70,7 +70,15 @@ data class BankerUiState(
     val timerSeconds: Long = 25 * 60L,
     val isTimerRunning: Boolean = false,
     val isTimerAlarmRinging: Boolean = false,
-    val activeTopicIdForTimer: String? = null
+    val activeTopicIdForTimer: String? = null,
+    val customTimers: List<CustomTimerPreset> = BankerSeedDefaults.defaultCustomTimers(),
+    val selectedTimerLabel: String = "Focus Session",
+    val selectedTimerInitialSeconds: Long = 25 * 60L,
+    val isFlipClockFullscreen: Boolean = false,
+    val syllabusUnits: List<SyllabusUnitItem> = BankerSeedDefaults.defaultSyllabusUnits(),
+    val activeSyllabusTarget: ActiveSyllabusTarget? = null,
+    val isGeneratingMore: Boolean = false,
+    val moreGenProgress: Int = 0
 ) {
     fun todayIso(): String = LocalDate.now().toString()
 
@@ -234,10 +242,21 @@ data class BankerUiState(
     }
 
     fun subjectProgress(subject: Subject): Float {
-        val list = topics.filter { it.subject == subject }
+        val list = syllabusUnits.filter { it.subject == subject }
         if (list.isEmpty()) return 0f
-        return list.count { it.isCompleted }.toFloat() / list.size.toFloat()
+        return list.map { it.progressFraction() }.average().toFloat()
     }
+
+    fun syllabusOverallProgress(): Float {
+        if (syllabusUnits.isEmpty()) return 0f
+        return syllabusUnits.map { it.progressFraction() }.average().toFloat()
+    }
+
+    fun syllabusSubjectSeconds(subject: Subject): Long =
+        syllabusUnits.filter { it.subject == subject }.sumOf { it.totalSeconds() }
+
+    fun syllabusTotalSeconds(): Long =
+        syllabusUnits.sumOf { it.totalSeconds() } + studySecondsByDate.values.sum()
 }
 
 class BankerViewModel(application: Application) : AndroidViewModel(application) {
@@ -275,7 +294,9 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
                 mistakeSheet = saved.mistakeSheet,
                 mockReports = saved.mockReports,
                 flashcards = saved.flashcards,
-                savedAiQuizzes = saved.savedAiQuizzes
+                savedAiQuizzes = saved.savedAiQuizzes,
+                customTimers = saved.customTimers,
+                syllabusUnits = saved.syllabusUnits
             )
         )
         uiState = _uiState.asStateFlow()
@@ -296,7 +317,9 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
             mistakeSheet = state.mistakeSheet,
             mockReports = state.mockReports,
             flashcards = state.flashcards,
-            savedAiQuizzes = state.savedAiQuizzes
+            savedAiQuizzes = state.savedAiQuizzes,
+            customTimers = state.customTimers,
+            syllabusUnits = state.syllabusUnits
         )
         viewModelScope.launch(Dispatchers.IO) {
             storage.save(snapshot)
@@ -542,6 +565,17 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
                     dateIso = today
                 )
             ) + updatedMistakes
+        } else {
+            // Correct answer repeats once every 2 weeks (14 days) in Revision Queue
+            if (updatedRevision.none { it.question.id == question.id }) {
+                updatedRevision = updatedRevision + RevisionItem(
+                    question = question,
+                    bucket = RevisionBucket.DAY_14,
+                    wrongAttempts = 0,
+                    addedDateIso = today,
+                    nextReviewDateIso = LocalDate.now().plusDays(14L).toString()
+                )
+            }
         }
 
         _uiState.update { st ->
@@ -936,19 +970,61 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
                 append(session.questions.joinToString("; ") { "${it.topicTag} - ${it.question}" })
             }
         }
-        analyzeStudyMaterial(
-            subject = session.subject,
-            sourceLabel = "${session.sourceLabel} (More Qs)",
-            sourceType = session.sourceType,
-            linkOrNotes = notesBase,
-            fileUri = null,
-            questionCount = count,
-            difficulty = difficulty,
-            questionType = session.questionType,
-            outputLanguage = session.language,
-            customPrompt = session.customPrompt,
-            focusWeakAreas = weakList
-        )
+        _uiState.update { it.copy(isGeneratingMore = true, moreGenProgress = 5) }
+        viewModelScope.launch {
+            val pJob = launch {
+                for (pct in listOf(15, 28, 44, 60, 75, 88, 95)) {
+                    delay(420L)
+                    _uiState.update { st -> if (st.isGeneratingMore) st.copy(moreGenProgress = pct) else st }
+                }
+            }
+            val state = _uiState.value
+            val result = GeminiApiClient.analyzeStudyMaterial(
+                context = getApplication<Application>().applicationContext,
+                apiKey = state.profile.geminiApiKey,
+                aspirantName = state.profile.aspirantName,
+                subject = session.subject,
+                sourceLabel = "${session.sourceLabel} (More Qs)",
+                sourceType = session.sourceType,
+                linkOrNotes = notesBase,
+                fileUri = null,
+                questionCount = count,
+                difficulty = difficulty,
+                questionType = session.questionType,
+                outputLanguage = session.language,
+                customPrompt = session.customPrompt,
+                focusWeakAreas = weakList
+            )
+            pJob.cancel()
+            _uiState.update { it.copy(moreGenProgress = 100) }
+            delay(150L)
+            stopMaterialMcqTimer()
+            _materialElapsedSeconds.value = 0L
+            val newSession = StudyMaterialSession(
+                sourceLabel = "${session.sourceLabel} (More Qs)",
+                sourceType = session.sourceType,
+                subject = session.subject,
+                simpleSummary = result.simpleSummary,
+                questions = result.questions,
+                difficulty = difficulty,
+                questionType = session.questionType,
+                isStarted = false,
+                isPaused = false,
+                isSubmitted = false,
+                language = session.language,
+                customPrompt = session.customPrompt,
+                sourceNotesSnapshot = notesBase.take(12_000)
+            )
+            _uiState.update {
+                it.copy(
+                    isGeneratingMore = false,
+                    moreGenProgress = 0,
+                    studyMaterialSession = newSession,
+                    materialFeedback = "",
+                    materialError = ""
+                )
+            }
+        }
     }
 
     fun answerMaterialMcq(question: McqQuestion, selectedOption: Int) {
@@ -1004,7 +1080,16 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
         var updatedRevision = state.revisionQueue
         var updatedMistakes = state.mistakeSheet
         val feedback = if (isCorrect) {
-            "🎉 Correct (${session.subject.shortLabel}) in ${formatSecMmSs(duration)}! Answer: $correctAnswerDisplay\nWhy: ${question.explanation}"
+            if (question.options.size >= 2 && updatedRevision.none { it.question.id == question.id }) {
+                updatedRevision = updatedRevision + RevisionItem(
+                    question = question,
+                    bucket = RevisionBucket.DAY_14,
+                    wrongAttempts = 0,
+                    addedDateIso = today,
+                    nextReviewDateIso = LocalDate.now().plusDays(14L).toString()
+                )
+            }
+            "🎉 Correct (${session.subject.shortLabel}) in ${formatSecMmSs(duration)}! Scheduled to repeat in 2 weeks (14 days).\nAnswer: $correctAnswerDisplay\nWhy: ${question.explanation}"
         } else {
             if (question.options.size >= 2 && updatedRevision.none { it.question.id == question.id && !it.mastered }) {
                 updatedRevision = updatedRevision + RevisionItem(
@@ -1427,6 +1512,24 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
                                 topic.copy(cumulativeSeconds = topic.cumulativeSeconds + 1L)
                             } else topic
                         }
+                        val target = state.activeSyllabusTarget
+                        val updatedSyllabus = if (target != null) {
+                            state.syllabusUnits.map { u ->
+                                if (u.id != target.unitId) u
+                                else if (target.chapterId == null) u.copy(cumulativeSeconds = u.cumulativeSeconds + 1L)
+                                else u.copy(
+                                    chapters = u.chapters.map { ch ->
+                                        if (ch.id != target.chapterId) ch
+                                        else if (target.topicId == null) ch.copy(cumulativeSeconds = ch.cumulativeSeconds + 1L)
+                                        else ch.copy(
+                                            topics = ch.topics.map { tp ->
+                                                if (tp.id == target.topicId) tp.copy(cumulativeSeconds = tp.cumulativeSeconds + 1L) else tp
+                                            }
+                                        )
+                                    }
+                                )
+                            }
+                        } else state.syllabusUnits
                         val finished = state.timerMode == TimerMode.POMODORO_25 && nextSeconds == 0L
                         if (finished) {
                             stopTimerJob()
@@ -1435,6 +1538,7 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
                         val next = state.copy(
                             timerSeconds = nextSeconds,
                             topics = updatedTopics,
+                            syllabusUnits = updatedSyllabus,
                             studySecondsByDate = incrementTodayStudySeconds(state.studySecondsByDate, 1L),
                             isTimerRunning = !finished,
                             isTimerAlarmRinging = if (finished) true else state.isTimerAlarmRinging
@@ -1507,6 +1611,313 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+
+    // ==================== v3.0 Timer Presets, Picker & Flip Clock ====================
+    fun setCustomTimerDuration(hours: Int, minutes: Int, seconds: Int, label: String = "Custom Timer") {
+        stopTimerJob()
+        val total = (hours.coerceIn(0, 23) * 3600L) + (minutes.coerceIn(0, 59) * 60L) + seconds.coerceIn(0, 59)
+        val safeTotal = total.coerceAtLeast(10L)
+        _uiState.update {
+            it.copy(
+                timerMode = TimerMode.POMODORO_25,
+                timerSeconds = safeTotal,
+                selectedTimerInitialSeconds = safeTotal,
+                selectedTimerLabel = label.ifBlank { "Focus Session" },
+                isTimerRunning = false
+            )
+        }
+    }
+
+    fun selectCustomTimerPreset(preset: CustomTimerPreset) {
+        stopTimerJob()
+        val safeSec = preset.durationSeconds.coerceAtLeast(10L)
+        _uiState.update {
+            it.copy(
+                timerMode = TimerMode.POMODORO_25,
+                timerSeconds = safeSec,
+                selectedTimerInitialSeconds = safeSec,
+                selectedTimerLabel = preset.label,
+                isTimerRunning = false
+            )
+        }
+    }
+
+    fun addCustomTimerPreset(label: String, hours: Int, minutes: Int, seconds: Int, ringtoneLabel: String = "Default alarm sound") {
+        val total = (hours.coerceIn(0, 23) * 3600L) + (minutes.coerceIn(0, 59) * 60L) + seconds.coerceIn(0, 59)
+        if (total < 10L) return
+        val preset = CustomTimerPreset(
+            label = label.trim().ifBlank { "Study Session" },
+            durationSeconds = total,
+            ringtoneLabel = ringtoneLabel.ifBlank { "Default alarm sound" }
+        )
+        _uiState.update { state ->
+            val next = state.copy(
+                customTimers = listOf(preset) + state.customTimers,
+                timerMode = TimerMode.POMODORO_25,
+                timerSeconds = total,
+                selectedTimerInitialSeconds = total,
+                selectedTimerLabel = preset.label
+            )
+            persist(next)
+            next
+        }
+    }
+
+    fun deleteCustomTimerPreset(presetId: String) {
+        _uiState.update { state ->
+            val next = state.copy(customTimers = state.customTimers.filterNot { it.id == presetId })
+            persist(next)
+            next
+        }
+    }
+
+    fun setFlipClockFullscreen(enabled: Boolean) {
+        _uiState.update { it.copy(isFlipClockFullscreen = enabled) }
+    }
+
+    fun startFocusForSyllabusItem(
+        unitId: String,
+        chapterId: String? = null,
+        topicId: String? = null,
+        title: String,
+        subject: Subject
+    ) {
+        stopTimerJob()
+        val dur = _uiState.value.selectedTimerInitialSeconds.coerceAtLeast(60L)
+        _uiState.update {
+            it.copy(
+                timerMode = TimerMode.POMODORO_25,
+                timerSeconds = dur,
+                selectedTimerLabel = title,
+                activeSyllabusTarget = ActiveSyllabusTarget(
+                    unitId = unitId,
+                    chapterId = chapterId,
+                    topicId = topicId,
+                    title = title,
+                    subject = subject
+                ),
+                isTimerRunning = false
+            )
+        }
+        toggleTimerRunning()
+    }
+
+    fun clearActiveSyllabusTarget() {
+        stopTimerJob()
+        _uiState.update { it.copy(activeSyllabusTarget = null, isTimerRunning = false) }
+    }
+
+    // ==================== v3.0 3-Level Syllabus Tree (Unit -> Chapter -> Topic) ====================
+    fun addSyllabusUnit(subject: Subject, title: String) {
+        if (title.isBlank()) return
+        val newUnit = SyllabusUnitItem(subject = subject, title = title.trim())
+        _uiState.update { state ->
+            val next = state.copy(syllabusUnits = state.syllabusUnits + newUnit)
+            persist(next)
+            next
+        }
+    }
+
+    fun addSyllabusChapter(unitId: String, title: String) {
+        if (title.isBlank()) return
+        val newChapter = SyllabusChapterItem(title = title.trim())
+        _uiState.update { state ->
+            val updated = state.syllabusUnits.map { u ->
+                if (u.id == unitId) u.copy(chapters = u.chapters + newChapter, isCompleted = false) else u
+            }
+            val next = state.copy(syllabusUnits = updated)
+            persist(next)
+            next
+        }
+    }
+
+    fun addSyllabusTopic(unitId: String, chapterId: String, title: String) {
+        if (title.isBlank()) return
+        val newTopic = SyllabusTopicItem(title = title.trim())
+        _uiState.update { state ->
+            val updated = state.syllabusUnits.map { u ->
+                if (u.id != unitId) u
+                else u.copy(
+                    isCompleted = false,
+                    chapters = u.chapters.map { ch ->
+                        if (ch.id == chapterId) ch.copy(topics = ch.topics + newTopic, isCompleted = false) else ch
+                    }
+                )
+            }
+            val next = state.copy(syllabusUnits = updated)
+            persist(next)
+            next
+        }
+    }
+
+    fun toggleSyllabusUnitComplete(unitId: String) {
+        _uiState.update { state ->
+            val updated = state.syllabusUnits.map { u ->
+                if (u.id != unitId) u
+                else {
+                    val targetDone = u.progressFraction() < 0.999f
+                    u.copy(
+                        isCompleted = targetDone,
+                        chapters = u.chapters.map { ch ->
+                            ch.copy(
+                                isCompleted = targetDone,
+                                topics = ch.topics.map { tp -> tp.copy(isCompleted = targetDone) }
+                            )
+                        }
+                    )
+                }
+            }
+            val next = state.copy(syllabusUnits = updated)
+            persist(next)
+            next
+        }
+    }
+
+    fun toggleSyllabusChapterComplete(unitId: String, chapterId: String) {
+        _uiState.update { state ->
+            val updated = state.syllabusUnits.map { u ->
+                if (u.id != unitId) u
+                else {
+                    val newChapters = u.chapters.map { ch ->
+                        if (ch.id != chapterId) ch
+                        else {
+                            val targetDone = ch.progressFraction() < 0.999f
+                            ch.copy(
+                                isCompleted = targetDone,
+                                topics = ch.topics.map { tp -> tp.copy(isCompleted = targetDone) }
+                            )
+                        }
+                    }
+                    u.copy(
+                        chapters = newChapters,
+                        isCompleted = newChapters.isNotEmpty() && newChapters.all { it.progressFraction() >= 0.999f }
+                    )
+                }
+            }
+            val next = state.copy(syllabusUnits = updated)
+            persist(next)
+            next
+        }
+    }
+
+    fun toggleSyllabusTopicComplete(unitId: String, chapterId: String, topicId: String) {
+        _uiState.update { state ->
+            val updated = state.syllabusUnits.map { u ->
+                if (u.id != unitId) u
+                else {
+                    val newChapters = u.chapters.map { ch ->
+                        if (ch.id != chapterId) ch
+                        else {
+                            val newTopics = ch.topics.map { tp ->
+                                if (tp.id == topicId) tp.copy(isCompleted = !tp.isCompleted) else tp
+                            }
+                            ch.copy(
+                                topics = newTopics,
+                                isCompleted = newTopics.isNotEmpty() && newTopics.all { it.isCompleted }
+                            )
+                        }
+                    }
+                    u.copy(
+                        chapters = newChapters,
+                        isCompleted = newChapters.isNotEmpty() && newChapters.all { it.progressFraction() >= 0.999f }
+                    )
+                }
+            }
+            val next = state.copy(syllabusUnits = updated)
+            persist(next)
+            next
+        }
+    }
+
+    fun editSyllabusItem(unitId: String, chapterId: String?, topicId: String?, newTitle: String) {
+        val clean = newTitle.trim()
+        if (clean.isBlank()) return
+        _uiState.update { state ->
+            val updated = state.syllabusUnits.map { u ->
+                if (u.id != unitId) u
+                else if (chapterId == null) u.copy(title = clean)
+                else u.copy(
+                    chapters = u.chapters.map { ch ->
+                        if (ch.id != chapterId) ch
+                        else if (topicId == null) ch.copy(title = clean)
+                        else ch.copy(
+                            topics = ch.topics.map { tp -> if (tp.id == topicId) tp.copy(title = clean) else tp }
+                        )
+                    }
+                )
+            }
+            val next = state.copy(syllabusUnits = updated)
+            persist(next)
+            next
+        }
+    }
+
+    fun deleteSyllabusItem(unitId: String, chapterId: String?, topicId: String?) {
+        _uiState.update { state ->
+            val updated = if (chapterId == null) {
+                state.syllabusUnits.filterNot { it.id == unitId }
+            } else {
+                state.syllabusUnits.map { u ->
+                    if (u.id != unitId) u
+                    else if (topicId == null) {
+                        u.copy(chapters = u.chapters.filterNot { it.id == chapterId })
+                    } else {
+                        u.copy(
+                            chapters = u.chapters.map { ch ->
+                                if (ch.id != chapterId) ch
+                                else ch.copy(topics = ch.topics.filterNot { it.id == topicId })
+                            }
+                        )
+                    }
+                }
+            }
+            val next = state.copy(syllabusUnits = updated)
+            persist(next)
+            next
+        }
+    }
+
+    fun addSyllabusItemBelow(unitId: String, chapterId: String?, topicId: String?, newTitle: String) {
+        val clean = newTitle.trim()
+        if (clean.isBlank()) return
+        _uiState.update { state ->
+            val updated = if (chapterId == null) {
+                val list = state.syllabusUnits.toMutableList()
+                val idx = list.indexOfFirst { it.id == unitId }
+                if (idx >= 0) {
+                    list.add(idx + 1, SyllabusUnitItem(subject = list[idx].subject, title = clean))
+                }
+                list.toList()
+            } else {
+                state.syllabusUnits.map { u ->
+                    if (u.id != unitId) u
+                    else if (topicId == null) {
+                        val list = u.chapters.toMutableList()
+                        val idx = list.indexOfFirst { it.id == chapterId }
+                        if (idx >= 0) list.add(idx + 1, SyllabusChapterItem(title = clean))
+                        u.copy(chapters = list.toList(), isCompleted = false)
+                    } else {
+                        u.copy(
+                            isCompleted = false,
+                            chapters = u.chapters.map { ch ->
+                                if (ch.id != chapterId) ch
+                                else {
+                                    val list = ch.topics.toMutableList()
+                                    val idx = list.indexOfFirst { it.id == topicId }
+                                    if (idx >= 0) list.add(idx + 1, SyllabusTopicItem(title = clean))
+                                    ch.copy(topics = list.toList(), isCompleted = false)
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+            val next = state.copy(syllabusUnits = updated)
+            persist(next)
+            next
+        }
+    }
+
     private fun stopTimerJob() {
         timerJob?.cancel()
         timerJob = null
@@ -1525,7 +1936,10 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
                 revisionQueue = s.revisionQueue,
                 mistakeSheet = s.mistakeSheet,
                 mockReports = s.mockReports,
-                flashcards = s.flashcards
+                flashcards = s.flashcards,
+                savedAiQuizzes = s.savedAiQuizzes,
+                customTimers = s.customTimers,
+                syllabusUnits = s.syllabusUnits
             )
         )
     }
@@ -1546,6 +1960,9 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
                 mistakeSheet = restored.mistakeSheet,
                 mockReports = restored.mockReports,
                 flashcards = restored.flashcards,
+                savedAiQuizzes = restored.savedAiQuizzes,
+                customTimers = restored.customTimers,
+                syllabusUnits = restored.syllabusUnits,
                 profileSaveBanner = "Study backup restored successfully! All quizzes, flashcards, streaks & mistakes loaded."
             )
         }
