@@ -281,3 +281,167 @@ data class UserProfile(
     val geminiApiKey: String = "",
     val isDarkMode: Boolean = true
 )
+
+data class CustomTimerPreset(
+    val id: String = UUID.randomUUID().toString(),
+    val label: String,
+    val durationSeconds: Long,
+    val ringtoneLabel: String = "Default alarm sound"
+)
+
+data class SyllabusTopicItem(
+    val id: String = UUID.randomUUID().toString(),
+    val title: String,
+    val isCompleted: Boolean = false,
+    val cumulativeSeconds: Long = 0L
+)
+
+data class SyllabusChapterItem(
+    val id: String = UUID.randomUUID().toString(),
+    val title: String,
+    val isCompleted: Boolean = false,
+    val cumulativeSeconds: Long = 0L,
+    val topics: List<SyllabusTopicItem> = emptyList()
+) {
+    fun progressFraction(): Float {
+        if (topics.isEmpty()) return if (isCompleted) 1f else 0f
+        return topics.count { it.isCompleted }.toFloat() / topics.size.toFloat()
+    }
+
+    fun totalSeconds(): Long = cumulativeSeconds + topics.sumOf { it.cumulativeSeconds }
+}
+
+data class SyllabusUnitItem(
+    val id: String = UUID.randomUUID().toString(),
+    val subject: Subject,
+    val title: String,
+    val isCompleted: Boolean = false,
+    val cumulativeSeconds: Long = 0L,
+    val chapters: List<SyllabusChapterItem> = emptyList()
+) {
+    fun progressFraction(): Float {
+        if (chapters.isEmpty()) return if (isCompleted) 1f else 0f
+        return chapters.map { it.progressFraction() }.average().toFloat()
+    }
+
+    fun totalSeconds(): Long = cumulativeSeconds + chapters.sumOf { it.totalSeconds() }
+}
+
+data class ActiveSyllabusTarget(
+    val unitId: String,
+    val chapterId: String? = null,
+    val topicId: String? = null,
+    val title: String,
+    val subject: Subject
+)
+
+object BankerSeedDefaults {
+    fun defaultCustomTimers(): List<CustomTimerPreset> = listOf(
+        CustomTimerPreset(id = "preset_session_30", label = "1 session", durationSeconds = 30 * 60L),
+        CustomTimerPreset(id = "preset_speed_math", label = "speed math", durationSeconds = 5 * 60L),
+        CustomTimerPreset(id = "preset_examine", label = "Examine ur understanding", durationSeconds = 20 * 60L),
+        CustomTimerPreset(id = "preset_dont_give_up", label = "don't give up 👏", durationSeconds = 4 * 60L)
+    )
+
+    fun defaultSyllabusUnits(): List<SyllabusUnitItem> = listOf(
+        SyllabusUnitItem(
+            id = "u_quant_di",
+            subject = Subject.QUANT,
+            title = "DI",
+            chapters = listOf(
+                SyllabusChapterItem(
+                    id = "c_quant_table_di",
+                    title = "Table DI",
+                    topics = listOf(
+                        SyllabusTopicItem(id = "t_quant_table_class", title = "Class"),
+                        SyllabusTopicItem(id = "t_quant_table_practice", title = "Practice")
+                    )
+                ),
+                SyllabusChapterItem(
+                    id = "c_quant_bar_di",
+                    title = "Bar Graph DI",
+                    topics = listOf(
+                        SyllabusTopicItem(id = "t_quant_bar_class", title = "Class"),
+                        SyllabusTopicItem(id = "t_quant_bar_practice", title = "Practice")
+                    )
+                )
+            )
+        ),
+        SyllabusUnitItem(
+            id = "u_quant_pct",
+            subject = Subject.QUANT,
+            title = "Percentage & Ratio",
+            chapters = listOf(
+                SyllabusChapterItem(
+                    id = "c_quant_pct_basics",
+                    title = "Percentage Basics",
+                    topics = listOf(
+                        SyllabusTopicItem(id = "t_quant_pct_class", title = "Class"),
+                        SyllabusTopicItem(id = "t_quant_pct_practice", title = "Practice")
+                    )
+                )
+            )
+        ),
+        SyllabusUnitItem(
+            id = "u_eng_rc",
+            subject = Subject.ENGLISH,
+            title = "Reading Comprehension",
+            chapters = listOf(
+                SyllabusChapterItem(
+                    id = "c_eng_editorial",
+                    title = "Editorial Analysis",
+                    topics = listOf(
+                        SyllabusTopicItem(id = "t_eng_vocab", title = "Vocab & Idioms"),
+                        SyllabusTopicItem(id = "t_eng_rc_practice", title = "Practice")
+                    )
+                )
+            )
+        ),
+        SyllabusUnitItem(
+            id = "u_reas_puzzles",
+            subject = Subject.REASONING,
+            title = "Puzzles & Seating",
+            chapters = listOf(
+                SyllabusChapterItem(
+                    id = "c_reas_floor",
+                    title = "Floor & Flat Puzzles",
+                    topics = listOf(
+                        SyllabusTopicItem(id = "t_reas_floor_class", title = "Class"),
+                        SyllabusTopicItem(id = "t_reas_floor_practice", title = "Practice")
+                    )
+                )
+            )
+        ),
+        SyllabusUnitItem(
+            id = "u_static_rbi",
+            subject = Subject.STATIC_GK,
+            title = "Banking Awareness",
+            chapters = listOf(
+                SyllabusChapterItem(
+                    id = "c_static_rbi_policy",
+                    title = "RBI & Monetary Policy",
+                    topics = listOf(
+                        SyllabusTopicItem(id = "t_static_rbi_notes", title = "Notes"),
+                        SyllabusTopicItem(id = "t_static_rbi_quiz", title = "Practice")
+                    )
+                )
+            )
+        ),
+        SyllabusUnitItem(
+            id = "u_ca_monthly",
+            subject = Subject.CURRENT_AFFAIRS,
+            title = "Monthly Financial CA",
+            chapters = listOf(
+                SyllabusChapterItem(
+                    id = "c_ca_banking_news",
+                    title = "Banking & Economy News",
+                    topics = listOf(
+                        SyllabusTopicItem(id = "t_ca_read", title = "Weekly Digest"),
+                        SyllabusTopicItem(id = "t_ca_revise", title = "Revision Quiz")
+                    )
+                )
+            )
+        )
+    )
+}
+
