@@ -501,7 +501,7 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
 
         val record = McqAttemptRecord(
             questionId = question.id,
-            subject = session.subject,
+            subject = question.subject,
             selectedOption = selectedOption,
             isCorrect = isCorrect,
             durationSeconds = duration,
@@ -534,7 +534,7 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
             }
             updatedMistakes = listOf(
                 MistakeRecord(
-                    subject = session.subject,
+                    subject = question.subject,
                     source = "Daily MCQ (${duration}s)",
                     title = "${question.topicTag}: ${question.question.take(70)}",
                     mistakeDetail = "You chose: ${question.options.getOrElse(selectedOption) { "N/A" }} (Time: ${duration}s)",
@@ -991,7 +991,7 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
         val duration = _materialElapsedSeconds.value.coerceAtLeast(1L)
         val record = McqAttemptRecord(
             questionId = question.id,
-            subject = question.subject,
+            subject = session.subject,
             selectedOption = selectedOption,
             isCorrect = isCorrect,
             durationSeconds = duration,
@@ -1017,7 +1017,7 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
             }
             updatedMistakes = listOf(
                 MistakeRecord(
-                    subject = question.subject,
+                    subject = session.subject,
                     source = "AI Tutor (${session.sourceType})",
                     title = "${question.topicTag}: ${question.question.take(70)}",
                     mistakeDetail = "Your answer: '$userAnswerDisplay' (${duration}s)",
