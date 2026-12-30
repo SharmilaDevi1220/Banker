@@ -1,6 +1,9 @@
 package com.sharmila.banker.viewmodel
 
 import android.app.Application
+import android.media.AudioAttributes
+import android.media.Ringtone
+import android.media.RingtoneManager
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -50,7 +53,9 @@ data class BankerUiState(
     val isAnalyzingMock: Boolean = false,
     val hideMockPreview: Boolean = false,
     val studyMaterialSession: StudyMaterialSession? = null,
+    val savedAiQuizzes: List<SavedAiQuizRecord> = emptyList(),
     val isAnalyzingMaterial: Boolean = false,
+    val materialGenProgress: Int = 0,
     val materialError: String = "",
     val materialFeedback: String = "",
     val flashcards: List<FlashcardItem> = BankerRepository.initialFlashcards(),
@@ -64,6 +69,7 @@ data class BankerUiState(
     val timerMode: TimerMode = TimerMode.POMODORO_25,
     val timerSeconds: Long = 25 * 60L,
     val isTimerRunning: Boolean = false,
+    val isTimerAlarmRinging: Boolean = false,
     val activeTopicIdForTimer: String? = null
 ) {
     fun todayIso(): String = LocalDate.now().toString()
@@ -250,6 +256,8 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
     val updateState: StateFlow<AppUpdateUiState> = _updateState.asStateFlow()
 
     private var timerJob: Job? = null
+    private var activeTimerRingtone: Ringtone? = null
+    private var alarmAutoStopJob: Job? = null
     private var mcqTimerJob: Job? = null
     private var materialTimerJob: Job? = null
 
@@ -266,7 +274,8 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
                 revisionQueue = saved.revisionQueue,
                 mistakeSheet = saved.mistakeSheet,
                 mockReports = saved.mockReports,
-                flashcards = saved.flashcards
+                flashcards = saved.flashcards,
+                savedAiQuizzes = saved.savedAiQuizzes
             )
         )
         uiState = _uiState.asStateFlow()
@@ -286,7 +295,8 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
             revisionQueue = state.revisionQueue,
             mistakeSheet = state.mistakeSheet,
             mockReports = state.mockReports,
-            flashcards = state.flashcards
+            flashcards = state.flashcards,
+            savedAiQuizzes = state.savedAiQuizzes
         )
         viewModelScope.launch(Dispatchers.IO) {
             storage.save(snapshot)
@@ -350,16 +360,33 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
     private fun startMaterialMcqTimer() {
         materialTimerJob?.cancel()
         _materialElapsedSeconds.value = 0L
+        resumeMaterialMcqTimer()
+    }
+
+    private fun resumeMaterialMcqTimer() {
+        materialTimerJob?.cancel()
         materialTimerJob = viewModelScope.launch {
             while (true) {
                 delay(1000L)
                 val session = _uiState.value.studyMaterialSession ?: break
+                if (!session.isStarted || session.isPaused || session.isSubmitted) continue
                 val q = session.questions.getOrNull(session.currentQuestionIndex) ?: break
                 if (!session.attempts.containsKey(q.id)) {
                     _materialElapsedSeconds.value = _materialElapsedSeconds.value + 1L
                 }
             }
         }
+    }
+
+    private fun stopMaterialMcqTimer() {
+        materialTimerJob?.cancel()
+        materialTimerJob = null
+    }
+
+    private fun formatSecMmSs(sec: Long): String {
+        val m = sec / 60L
+        val s = sec % 60L
+        return String.format("%02d:%02d sec", m, s)
     }
 
     fun selectStreakPeriod(period: StreakPeriod) {
@@ -474,7 +501,7 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
 
         val record = McqAttemptRecord(
             questionId = question.id,
-            subject = question.subject,
+            subject = session.subject,
             selectedOption = selectedOption,
             isCorrect = isCorrect,
             durationSeconds = duration,
@@ -507,7 +534,7 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
             }
             updatedMistakes = listOf(
                 MistakeRecord(
-                    subject = question.subject,
+                    subject = session.subject,
                     source = "Daily MCQ (${duration}s)",
                     title = "${question.topicTag}: ${question.question.take(70)}",
                     mistakeDetail = "You chose: ${question.options.getOrElse(selectedOption) { "N/A" }} (Time: ${duration}s)",
@@ -579,7 +606,7 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
         return true
     }
 
-    /** Feature #3: Upgraded AI Tutor (5/10/20/30 Qs, Easy/Med/Hard, MCQ/TF/Fill/One-Word) */
+    /** v2.0 AI Tutor: Progress % (7% -> 100%), Explicit Start Button, Language/Prompt Settings, History & Reports */
     fun analyzeStudyMaterial(
         subject: Subject,
         sourceLabel: String,
@@ -588,15 +615,35 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
         fileUri: Uri?,
         questionCount: Int = 5,
         difficulty: QuizDifficulty = QuizDifficulty.MEDIUM,
-        questionType: QuizQuestionType = QuizQuestionType.MCQ
+        questionType: QuizQuestionType = QuizQuestionType.MCQ,
+        outputLanguage: String = "Auto",
+        customPrompt: String = "",
+        focusWeakAreas: List<String> = emptyList()
     ) {
         if (sourceLabel.isBlank() && linkOrNotes.isBlank() && fileUri == null) {
             _uiState.update { it.copy(materialError = "Attach a PDF/Word file, paste a YouTube link, or enter your notes first.") }
             return
         }
         val cleanLabel = sourceLabel.ifBlank { linkOrNotes.trim().take(48) }
-        _uiState.update { it.copy(isAnalyzingMaterial = true, materialError = "", materialFeedback = "") }
+        stopMaterialMcqTimer()
+        _uiState.update {
+            it.copy(
+                isAnalyzingMaterial = true,
+                materialGenProgress = 7,
+                materialError = "",
+                materialFeedback = ""
+            )
+        }
         viewModelScope.launch {
+            val progressJob = launch {
+                val milestones = listOf(14, 23, 35, 48, 61, 74, 83, 90, 95)
+                for (pct in milestones) {
+                    delay(450L)
+                    _uiState.update { st ->
+                        if (st.isAnalyzingMaterial) st.copy(materialGenProgress = pct) else st
+                    }
+                }
+            }
             val state = _uiState.value
             val result = GeminiApiClient.analyzeStudyMaterial(
                 context = getApplication<Application>().applicationContext,
@@ -609,8 +656,15 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
                 fileUri = fileUri,
                 questionCount = questionCount,
                 difficulty = difficulty,
-                questionType = questionType
+                questionType = questionType,
+                outputLanguage = outputLanguage,
+                customPrompt = customPrompt.trim(),
+                focusWeakAreas = focusWeakAreas
             )
+            progressJob.cancel()
+            _uiState.update { it.copy(materialGenProgress = 100) }
+            delay(180L)
+
             val session = StudyMaterialSession(
                 sourceLabel = cleanLabel,
                 sourceType = sourceType,
@@ -618,18 +672,283 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
                 simpleSummary = result.simpleSummary,
                 questions = result.questions,
                 difficulty = difficulty,
-                questionType = questionType
+                questionType = questionType,
+                isStarted = false,
+                isPaused = false,
+                isSubmitted = false,
+                language = outputLanguage,
+                customPrompt = customPrompt.trim(),
+                sourceNotesSnapshot = linkOrNotes.trim().take(12_000)
             )
+            _materialElapsedSeconds.value = 0L
             _uiState.update {
                 it.copy(
                     isAnalyzingMaterial = false,
+                    materialGenProgress = 0,
                     studyMaterialSession = session,
                     materialFeedback = "",
                     materialError = ""
                 )
             }
-            startMaterialMcqTimer()
         }
+    }
+
+    /** Bug #2 Fix: Timer starts ONLY after user taps Start Quiz! */
+    fun startMaterialQuiz() {
+        val session = _uiState.value.studyMaterialSession ?: return
+        _uiState.update {
+            it.copy(
+                studyMaterialSession = session.copy(isStarted = true, isPaused = false, isSubmitted = false),
+                materialFeedback = ""
+            )
+        }
+        startMaterialMcqTimer()
+    }
+
+    /** Feature #1: Pause / Resume quiz timer */
+    fun togglePauseMaterialQuiz() {
+        val session = _uiState.value.studyMaterialSession ?: return
+        if (!session.isStarted || session.isSubmitted) return
+        val nextPaused = !session.isPaused
+        if (nextPaused) {
+            stopMaterialMcqTimer()
+        } else {
+            resumeMaterialMcqTimer()
+        }
+        _uiState.update {
+            it.copy(studyMaterialSession = session.copy(isPaused = nextPaused))
+        }
+    }
+
+    /** NoteGPT Video Feature: Jump to next unanswered question */
+    fun jumpToNextUnansweredMaterialMcq() {
+        val session = _uiState.value.studyMaterialSession ?: return
+        if (session.questions.isEmpty()) return
+        val start = session.currentQuestionIndex
+        val total = session.questions.size
+        var targetIdx = -1
+        for (offset in 1..total) {
+            val idx = (start + offset) % total
+            if (!session.attempts.containsKey(session.questions[idx].id)) {
+                targetIdx = idx
+                break
+            }
+        }
+        if (targetIdx == -1) return
+        _uiState.update {
+            it.copy(studyMaterialSession = session.copy(currentQuestionIndex = targetIdx), materialFeedback = "")
+        }
+        if (!session.isPaused && !session.isSubmitted) startMaterialMcqTimer()
+    }
+
+    /** Feature #1 & #2 + Video: Submit Test anytime -> Save History Record + Generate AI Learning Insights Report */
+    fun submitMaterialQuiz() {
+        val state = _uiState.value
+        val session = state.studyMaterialSession ?: return
+        if (session.isSubmitted) return
+        stopMaterialMcqTimer()
+
+        val totalQs = session.questions.size.coerceAtLeast(1)
+        val correctCount = session.questions.count { session.attempts[it.id]?.isCorrect == true }
+        val accuracyPct = ((correctCount * 100.0) / totalQs).toInt()
+        val totalDur = session.attempts.values.sumOf { it.durationSeconds } + _materialElapsedSeconds.value
+        val todayStr = LocalDate.now().format(DateTimeFormatter.ofPattern("MM/dd/yyyy"))
+
+        val attemptSummary = QuizAttemptSummary(
+            dateLabel = todayStr,
+            score = correctCount,
+            total = session.questions.size,
+            accuracyPct = accuracyPct,
+            durationSeconds = totalDur
+        )
+
+        val submittedSession = session.copy(
+            isStarted = true,
+            isPaused = false,
+            isSubmitted = true,
+            totalElapsedSeconds = totalDur,
+            isLoadingInsights = true
+        )
+
+        val existingRecord = state.savedAiQuizzes.firstOrNull { it.id == session.id }
+        val updatedRecord = if (existingRecord != null) {
+            existingRecord.copy(
+                latestAccuracyPct = accuracyPct,
+                latestScore = correctCount,
+                dateLabel = todayStr,
+                attemptHistory = listOf(attemptSummary) + existingRecord.attemptHistory.take(14),
+                lastAttempts = session.attempts
+            )
+        } else {
+            SavedAiQuizRecord(
+                id = session.id,
+                title = session.sourceLabel.ifBlank { "${session.subject.shortLabel} AI Quiz" },
+                subject = session.subject,
+                sourceType = session.sourceType,
+                simpleSummary = session.simpleSummary,
+                questions = session.questions,
+                difficulty = session.difficulty,
+                questionType = session.questionType,
+                language = session.language,
+                customPrompt = session.customPrompt,
+                latestAccuracyPct = accuracyPct,
+                latestScore = correctCount,
+                dateLabel = todayStr,
+                attemptHistory = listOf(attemptSummary),
+                lastAttempts = session.attempts
+            )
+        }
+
+        val updatedList = (listOf(updatedRecord) + state.savedAiQuizzes.filterNot { it.id == updatedRecord.id }).take(25)
+
+        _uiState.update { st ->
+            val next = st.copy(
+                studyMaterialSession = submittedSession,
+                savedAiQuizzes = updatedList,
+                materialFeedback = ""
+            )
+            persist(next)
+            next
+        }
+
+        viewModelScope.launch {
+            val st = _uiState.value
+            val (strengths, weakAreas) = GeminiApiClient.generateQuizLearningInsights(
+                apiKey = st.profile.geminiApiKey,
+                aspirantName = st.profile.aspirantName,
+                subject = session.subject,
+                title = updatedRecord.title,
+                questions = session.questions,
+                attempts = session.attempts
+            )
+            _uiState.update { cur ->
+                val curSession = cur.studyMaterialSession?.let { s ->
+                    if (s.id == session.id) s.copy(strengths = strengths, areasToImprove = weakAreas, isLoadingInsights = false) else s
+                }
+                val curHistory = cur.savedAiQuizzes.map { rec ->
+                    if (rec.id == session.id) rec.copy(strengths = strengths, areasToImprove = weakAreas) else rec
+                }
+                val next = cur.copy(studyMaterialSession = curSession, savedAiQuizzes = curHistory)
+                persist(next)
+                next
+            }
+        }
+    }
+
+    fun retakeActiveMaterialQuiz() {
+        val session = _uiState.value.studyMaterialSession ?: return
+        stopMaterialMcqTimer()
+        _materialElapsedSeconds.value = 0L
+        _uiState.update {
+            it.copy(
+                studyMaterialSession = session.copy(
+                    currentQuestionIndex = 0,
+                    attempts = emptyMap(),
+                    isStarted = false,
+                    isPaused = false,
+                    isSubmitted = false,
+                    totalElapsedSeconds = 0L
+                ),
+                materialFeedback = ""
+            )
+        }
+    }
+
+    fun openSavedQuizReport(record: SavedAiQuizRecord) {
+        stopMaterialMcqTimer()
+        _materialElapsedSeconds.value = 0L
+        val restored = StudyMaterialSession(
+            id = record.id,
+            sourceLabel = record.title,
+            sourceType = record.sourceType,
+            subject = record.subject,
+            simpleSummary = record.simpleSummary,
+            questions = record.questions,
+            difficulty = record.difficulty,
+            questionType = record.questionType,
+            currentQuestionIndex = 0,
+            attempts = record.lastAttempts,
+            isStarted = true,
+            isPaused = false,
+            isSubmitted = true,
+            totalElapsedSeconds = record.attemptHistory.firstOrNull()?.durationSeconds ?: 0L,
+            language = record.language,
+            customPrompt = record.customPrompt,
+            strengths = record.strengths,
+            areasToImprove = record.areasToImprove,
+            isLoadingInsights = false
+        )
+        _uiState.update { it.copy(studyMaterialSession = restored, materialFeedback = "") }
+    }
+
+    fun retakeSavedQuiz(record: SavedAiQuizRecord) {
+        stopMaterialMcqTimer()
+        _materialElapsedSeconds.value = 0L
+        val fresh = StudyMaterialSession(
+            id = record.id,
+            sourceLabel = record.title,
+            sourceType = record.sourceType,
+            subject = record.subject,
+            simpleSummary = record.simpleSummary,
+            questions = record.questions,
+            difficulty = record.difficulty,
+            questionType = record.questionType,
+            currentQuestionIndex = 0,
+            attempts = emptyMap(),
+            isStarted = false,
+            isPaused = false,
+            isSubmitted = false,
+            language = record.language,
+            customPrompt = record.customPrompt
+        )
+        _uiState.update { it.copy(studyMaterialSession = fresh, materialFeedback = "") }
+    }
+
+    fun deleteSavedQuiz(recordId: String) {
+        _uiState.update { st ->
+            val next = st.copy(savedAiQuizzes = st.savedAiQuizzes.filterNot { it.id == recordId })
+            persist(next)
+            next
+        }
+    }
+
+    /** Video 00:53 - 01:08: "+ More Question" modal -> generate new questions from All Topics or Areas to Improve */
+    fun generateMoreQuestionsForSession(
+        focusAreasToImprove: Boolean,
+        count: Int,
+        difficulty: QuizDifficulty
+    ) {
+        val session = _uiState.value.studyMaterialSession ?: return
+        val weakList = if (focusAreasToImprove) {
+            val fromInsights = session.areasToImprove
+            val fromWrong = session.questions
+                .filter { val a = session.attempts[it.id]; a != null && !a.isCorrect }
+                .map { "${it.topicTag}: ${it.question.take(90)}" }
+            (fromInsights + fromWrong).distinct().take(6)
+        } else emptyList()
+
+        val notesBase = buildString {
+            if (session.sourceNotesSnapshot.isNotBlank()) {
+                append(session.sourceNotesSnapshot)
+            } else {
+                append(session.simpleSummary)
+                append("\nTopics covered: ")
+                append(session.questions.joinToString("; ") { "${it.topicTag} - ${it.question}" })
+            }
+        }
+        analyzeStudyMaterial(
+            subject = session.subject,
+            sourceLabel = "${session.sourceLabel} (More Qs)",
+            sourceType = session.sourceType,
+            linkOrNotes = notesBase,
+            fileUri = null,
+            questionCount = count,
+            difficulty = difficulty,
+            questionType = session.questionType,
+            outputLanguage = session.language,
+            customPrompt = session.customPrompt,
+            focusWeakAreas = weakList
+        )
     }
 
     fun answerMaterialMcq(question: McqQuestion, selectedOption: Int) {
@@ -685,7 +1004,7 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
         var updatedRevision = state.revisionQueue
         var updatedMistakes = state.mistakeSheet
         val feedback = if (isCorrect) {
-            "🎉 Correct in ${duration}s! Answer: $correctAnswerDisplay\nWhy: ${question.explanation}"
+            "🎉 Correct (${session.subject.shortLabel}) in ${formatSecMmSs(duration)}! Answer: $correctAnswerDisplay\nWhy: ${question.explanation}"
         } else {
             if (question.options.size >= 2 && updatedRevision.none { it.question.id == question.id && !it.mastered }) {
                 updatedRevision = updatedRevision + RevisionItem(
@@ -706,7 +1025,7 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
                     dateIso = today
                 )
             ) + updatedMistakes
-            "❌ Wrong (${duration}s) — Logged to Mistake Sheet & Revision.\nCorrect Answer: $correctAnswerDisplay\nWhy: ${question.explanation}"
+            "❌ Wrong (${session.subject.shortLabel} · ${formatSecMmSs(duration)}) — Logged to ${session.subject.shortLabel} Mistake Sheet & Revision.\nCorrect Answer: $correctAnswerDisplay\nWhy: ${question.explanation}"
         }
 
         _uiState.update { st ->
@@ -1093,6 +1412,7 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
             stopTimerJob()
             _uiState.update { it.copy(isTimerRunning = false) }
         } else {
+            stopTimerAlarm()
             _uiState.update { it.copy(isTimerRunning = true) }
             timerJob = viewModelScope.launch {
                 while (true) {
@@ -1108,12 +1428,16 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
                             } else topic
                         }
                         val finished = state.timerMode == TimerMode.POMODORO_25 && nextSeconds == 0L
-                        if (finished) stopTimerJob()
+                        if (finished) {
+                            stopTimerJob()
+                            playTimerCompletionAlarm()
+                        }
                         val next = state.copy(
                             timerSeconds = nextSeconds,
                             topics = updatedTopics,
                             studySecondsByDate = incrementTodayStudySeconds(state.studySecondsByDate, 1L),
-                            isTimerRunning = !finished
+                            isTimerRunning = !finished,
+                            isTimerAlarmRinging = if (finished) true else state.isTimerAlarmRinging
                         )
                         if (nextSeconds % 15L == 0L || finished) persist(next)
                         next
@@ -1123,9 +1447,46 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun playTimerCompletionAlarm() {
+        stopTimerAlarm()
+        runCatching {
+            val ctx = getApplication<Application>().applicationContext
+            val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+            val ringtone = RingtoneManager.getRingtone(ctx, alarmUri)
+            ringtone?.audioAttributes = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ALARM)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            ringtone?.play()
+            activeTimerRingtone = ringtone
+            _uiState.update { it.copy(isTimerAlarmRinging = true) }
+            alarmAutoStopJob?.cancel()
+            alarmAutoStopJob = viewModelScope.launch {
+                delay(20_000L)
+                stopTimerAlarm()
+            }
+        }
+    }
+
+    fun stopTimerAlarm() {
+        alarmAutoStopJob?.cancel()
+        alarmAutoStopJob = null
+        runCatching { activeTimerRingtone?.stop() }
+        activeTimerRingtone = null
+        _uiState.update { it.copy(isTimerAlarmRinging = false) }
+    }
+
     /** Bug #10 Fix: Completing a timer logs study seconds ONLY — never inflates quiz/question counts! */
     fun completeTimerSession(extraSeconds: Long = 0L) {
+        val wasStopwatchWithProgress = _uiState.value.timerMode == TimerMode.STOPWATCH && _uiState.value.timerSeconds >= 5L
         stopTimerJob()
+        if (wasStopwatchWithProgress) {
+            playTimerCompletionAlarm()
+        } else {
+            stopTimerAlarm()
+        }
         _uiState.update { state ->
             val updatedTopics = if (extraSeconds > 0L && state.activeTopicIdForTimer != null) {
                 state.topics.map { topic ->
@@ -1201,6 +1562,11 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private var lastSilentUpdateCheckMs: Long = 0L
+
+    override fun onCleared() {
+        super.onCleared()
+        stopTimerAlarm()
+    }
 
     fun checkForAppUpdateOnResume() {
         val now = System.currentTimeMillis()
