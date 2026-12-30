@@ -263,8 +263,8 @@ object GeminiApiClient {
         }
         val mime = context.contentResolver.getType(uri)?.lowercase().orEmpty()
         if (isPdfBytes(raw, mime, fileName)) {
-            if (raw.size > 50 * 1024 * 1024) {
-                return PreparedAttachment(mimeType = "application/pdf", sizeBytes = raw.size.toLong(), error = "PDF is larger than 50 MB (${raw.size / (1024 * 1024)} MB). Please split or compress it.")
+            if (raw.size > 100 * 1024 * 1024) {
+                return PreparedAttachment(mimeType = "application/pdf", sizeBytes = raw.size.toLong(), error = "PDF is larger than 100 MB (${raw.size / (1024 * 1024)} MB). Please split or compress it.")
             }
             // Use inline_data for PDFs <= 8 MB (fast single call), Files API for 8 MB - 50 MB
             return if (raw.size <= 8 * 1024 * 1024) {
@@ -306,6 +306,67 @@ object GeminiApiClient {
         } else null
     }
 
+
+    /**
+     * Fetches title and readable text from an Article Link or YouTube URL so Gemini can quiz directly from it.
+     */
+    private fun fetchWebArticleText(rawUrl: String): String {
+        val trimmed = rawUrl.trim()
+        if (!trimmed.startsWith("http://", ignoreCase = true) && !trimmed.startsWith("https://", ignoreCase = true)) {
+            return ""
+        }
+        return runCatching {
+            val conn = (URL(trimmed).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 12_000
+                readTimeout = 15_000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Android 14; Mobile) BankerApp/3.0")
+            }
+            val code = conn.responseCode
+            val html = if (code in 200..299) {
+                conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText().take(120_000) }
+            } else ""
+            conn.disconnect()
+            if (html.isBlank()) return@runCatching ""
+            val title = Regex("<title[^>]*>(.*?)</title>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+                .find(html)?.groupValues?.get(1)?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
+            val metaDesc = Regex("<meta[^>]+name=[\"']description[\"'][^>]+content=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
+                .find(html)?.groupValues?.get(1)?.trim().orEmpty()
+            val cleaned = html
+                .replace(Regex("<script[^>]*>.*?</script>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
+                .replace(Regex("<style[^>]*>.*?</style>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
+                .replace(Regex("<[^>]+>"), " ")
+                .replace("&nbsp;", " ")
+                .replace("&amp;", "&")
+                .replace("&quot;", "\"")
+                .replace("&#39;", "'")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            buildString {
+                if (title.isNotBlank()) append("Title: $title\n")
+                if (metaDesc.isNotBlank()) append("Description: $metaDesc\n")
+                if (cleaned.isNotBlank()) append("Page Text:\n${cleaned.take(10_000)}")
+            }.trim()
+        }.getOrDefault("")
+    }
+
+    private fun isTopicPromptRequest(notes: String, sourceType: String): Boolean {
+        val t = notes.trim()
+        if (t.isBlank()) return false
+        if (sourceType.equals("Article Link", ignoreCase = true) || sourceType.equals("YouTube", ignoreCase = true)) {
+            return true
+        }
+        val lower = t.lowercase()
+        val actionLead = listOf(
+            "make ", "create ", "generate ", "give ", "ask ", "quiz ", "test ",
+            "questions on", "question on", "questions about", "mcq on", "mcqs on",
+            "prepare ", "provide ", "latest ", "current ", "list of"
+        ).any { lower.startsWith(it) || lower.contains("make a quiz") || lower.contains("quiz of ") || lower.contains("quiz on ") }
+        val sentenceCount = t.split(Regex("[.!?\\n]+")).count { it.trim().length >= 12 }
+        return actionLead || (t.length < 260 && sentenceCount <= 2)
+    }
+
     private suspend fun callGemini(
         apiKey: String,
         prompt: String,
@@ -313,7 +374,8 @@ object GeminiApiClient {
         inlineBase64: String? = null,
         expectJson: Boolean = false,
         fileDataUri: String? = null,
-        systemInstruction: String? = null
+        systemInstruction: String? = null,
+        enableGoogleSearch: Boolean = false
     ): Result<String> = withContext(Dispatchers.IO) {
         val cleanKey = apiKey.trim()
         if (cleanKey.isBlank()) return@withContext Result.failure(IllegalStateException("No Gemini API key saved"))
@@ -361,7 +423,10 @@ object GeminiApiClient {
                         JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemInstruction)))
                     )
                 }
-                if (expectJson) {
+                if (enableGoogleSearch) {
+                    payload.put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
+                }
+                if (expectJson && !enableGoogleSearch) {
                     payload.put(
                         "generationConfig",
                         JSONObject().put("responseMimeType", "application/json")
@@ -454,13 +519,22 @@ object GeminiApiClient {
     ): StudyMaterialAnalysisResult = withContext(Dispatchers.IO) {
         val cleanNotes = linkOrNotes.trim()
         val extracted = if (fileUri != null) extractTextFromUri(context, fileUri, sourceLabel) else ""
+        val fetchedWeb = if (fileUri == null && (sourceType.equals("Article Link", ignoreCase = true) || sourceType.equals("YouTube", ignoreCase = true))) {
+            fetchWebArticleText(cleanNotes)
+        } else ""
+        val isTopicMode = fileUri == null && isTopicPromptRequest(cleanNotes, sourceType)
         val combinedContext = buildString {
             append("Source: $sourceLabel ($sourceType)\n")
             if (fileUri != null && cleanNotes.isNotBlank()) {
                 append("USER FOCUS INSTRUCTION (MUST FOLLOW):\n${cleanNotes.take(4000)}\n")
             } else if (cleanNotes.isNotBlank()) {
-                append("=== PASTED STUDY NOTES / CHAPTER TEXT ===\n${cleanNotes.take(30_000)}\n=== END OF PASTED NOTES ===\n")
+                if (isTopicMode) {
+                    append("USER TOPIC / QUESTION REQUEST:\n${cleanNotes.take(4000)}\n")
+                } else {
+                    append("=== PASTED STUDY NOTES / CHAPTER TEXT ===\n${cleanNotes.take(30_000)}\n=== END OF PASTED NOTES ===\n")
+                }
             }
+            if (fetchedWeb.isNotBlank()) append("=== FETCHED WEB / VIDEO CONTENT ===\n${fetchedWeb.take(12_000)}\n")
             if (extracted.isNotBlank()) append("Extracted Text:\n${extracted.take(12_000)}\n")
         }
 
@@ -489,50 +563,74 @@ object GeminiApiClient {
                     QuizQuestionType.FILL_BLANK -> "Fill-in-the-blank questions with '____' in the question, options: [], correctIndex: 0, and exact short answer in expectedTextAnswer"
                     QuizQuestionType.ONE_WORD -> "One-word answer questions with options: [], correctIndex: 0, and exact 1-2 word answer in expectedTextAnswer"
                 }
-                val strictSystem = """
+                val strictSystem = if (isTopicMode) {
+                    """
+You are an expert Indian Bank Exam & General Knowledge AI Tutor for $aspirantName.
+MANDATORY RULES:
+1. The user has requested a quiz on a specific topic, article, or YouTube video. Use accurate, up-to-date real-world facts (including Google Search results when available) to create genuine, well-researched exam-grade questions on EXACTLY what the user asked for.
+2. NEVER repeat the user's prompt words as a fill-in-the-blank or loop the same facts across questions. Every single question must test a DISTINCT, real fact or concept from the requested topic.
+3. Provide clear, accurate explanations and crisp summary bullets.
+4. Return ONLY raw valid JSON (no markdown fences, no commentary outside JSON).
+                    """.trimIndent()
+                } else {
+                    """
 You are a strict document-grounded tutor for $aspirantName.
 MANDATORY RULES:
-1. Read the attached PDF/image or provided text carefully.
+1. Read the attached PDF/image or pasted study notes carefully.
 2. Generate EVERY summary bullet, question, option, and explanation EXCLUSIVELY from facts, numbers, definitions, passages, or concepts explicitly present inside the attached file or provided notes.
-3. NEVER invent or pull general knowledge, web trivia, or unrelated bank exam questions from outside the provided material.
-4. In every question's explanation, explicitly cite the specific fact, number, or line from the attached document that proves the answer.
-                """.trimIndent()
+3. NEVER invent or pull unrelated trivia from outside the provided material, and NEVER repeat the same question in a loop.
+4. In every question's explanation, explicitly cite the specific fact, number, or line from the attached document/notes that proves the answer.
+                    """.trimIndent()
+                }
 
                 val prompt = """
-Analyze the attached file / study material below and create $questionCount questions STRICTLY from this material ONLY.
-Do NOT ask general questions outside this material. Even if the user's selected tag is "${subject.label}", follow the ACTUAL content of the attached document above everything else.
-Settings: Count=$questionCount, Difficulty=${difficulty.label}, OutputLanguage=$outputLanguage, Type=$typeRule.
+${if (isTopicMode) "Generate $questionCount fresh, unique, factually accurate questions strictly matching the user's requested topic/source below. Do NOT repeat the same question or data in a loop." else "Analyze the attached file / study material below and create $questionCount unique questions STRICTLY from this material ONLY. Do NOT ask unrelated questions outside this material."}
+Settings: Count=$questionCount, Difficulty=${difficulty.label}, Type=$typeRule.
 ${if (customPrompt.isNotBlank()) "Custom Prompt Settings: $customPrompt" else ""}
 ${if (focusWeakAreas.isNotEmpty()) "PRIORITY WEAK AREAS TO TARGET: ${focusWeakAreas.joinToString("; ")}" else ""}
 Return ONLY valid JSON matching this exact schema (summary MUST be a single string with bullet points separated by \n):
 {
-  "summary": "• Bullet 1 from document\n• Bullet 2 from document\n• Bullet 3 from document\n• Bullet 4 from document\n• Bullet 5 from document",
+  "summary": "• Key point 1\n• Key point 2\n• Key point 3\n• Key point 4\n• Key point 5",
   "questions": [
     {
-      "question": "Question strictly based on the attached document",
+      "question": "Clear, distinct question text",
       "options": ["Option A", "Option B", "Option C", "Option D"],
       "correctIndex": 0,
       "expectedTextAnswer": "",
-      "explanation": "According to the document: ...",
-      "formula": "Optional formula if present in the document",
-      "stepByStep": "Optional step-by-step calculation if present in the document",
-      "topicTag": "Exact section or topic from the document"
+      "explanation": "Clear explanation proving the correct answer",
+      "formula": "Optional formula if applicable",
+      "stepByStep": "Optional step-by-step reasoning",
+      "topicTag": "Specific sub-topic label"
     }
   ]
 }
-Material metadata & notes:
+Input & context:
 $combinedContext
                 """.trimIndent()
 
-                val aiRes = callGemini(
+                var aiRes = callGemini(
                     apiKey = cleanKey,
                     prompt = prompt,
                     inlineMimeType = prepared?.mimeType?.ifBlank { null },
                     inlineBase64 = prepared?.inlineBase64,
                     expectJson = true,
                     fileDataUri = prepared?.fileUri,
-                    systemInstruction = strictSystem
+                    systemInstruction = strictSystem,
+                    enableGoogleSearch = isTopicMode
                 )
+                // If Google Search tool is not supported on the user's key/model combo, retry cleanly without search tool
+                if (aiRes.isFailure && isTopicMode) {
+                    aiRes = callGemini(
+                        apiKey = cleanKey,
+                        prompt = prompt,
+                        inlineMimeType = null,
+                        inlineBase64 = null,
+                        expectJson = true,
+                        fileDataUri = null,
+                        systemInstruction = strictSystem,
+                        enableGoogleSearch = false
+                    )
+                }
                 if (aiRes.isSuccess) {
                     val parsed = parseStudyMaterialJson(aiRes.getOrThrow(), subject, questionType)
                     if (parsed != null) {
@@ -560,8 +658,8 @@ $combinedContext
             }
         }
 
-        // Clean fallback (NEVER outputs binary PDF garbage!)
-        val notesForFallback = if (fileUri != null && cleanNotes.length < 80) "" else cleanNotes
+        // Clean fallback (NEVER outputs binary PDF garbage and NEVER turns a short topic request into blanked-out MCQs!)
+        val notesForFallback = if (isTopicMode || (fileUri != null && cleanNotes.length < 80)) "" else cleanNotes
         val sourceText = (extracted + "\n" + notesForFallback).trim()
         val rawLines = sourceText.split(Regex("[\\r\\n]+"))
             .map { it.trim().replace(Regex("^[•\\-*\\d.)]+\\s*"), "") }
