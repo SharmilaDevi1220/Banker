@@ -247,6 +247,8 @@ data class BankerUiState(
         return list.map { it.progressFraction() }.average().toFloat()
     }
 
+    fun syllabusSubjectProgress(subject: Subject): Float = subjectProgress(subject)
+
     fun syllabusOverallProgress(): Float {
         if (syllabusUnits.isEmpty()) return 0f
         return syllabusUnits.map { it.progressFraction() }.average().toFloat()
