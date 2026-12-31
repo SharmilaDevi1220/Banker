@@ -558,7 +558,7 @@ object GeminiApiClient {
                 }
             } else if (apiErrorNote.isBlank()) {
                 val typeRule = when (questionType) {
-                    QuizQuestionType.MCQ -> "4-option MCQs with options array of length 4 and correctIndex (0..3)"
+                    QuizQuestionType.MCQ -> "5-option Bank Exam MCQs (Options A, B, C, D, E) with options array of EXACTLY length 5 and correctIndex (0..4)"
                     QuizQuestionType.TRUE_FALSE -> "True/False questions with options: [\"True\", \"False\"] and correctIndex (0 or 1)"
                     QuizQuestionType.FILL_BLANK -> "Fill-in-the-blank questions with '____' in the question, options: [], correctIndex: 0, and exact short answer in expectedTextAnswer"
                     QuizQuestionType.ONE_WORD -> "One-word answer questions with options: [], correctIndex: 0, and exact 1-2 word answer in expectedTextAnswer"
@@ -574,12 +574,16 @@ MANDATORY RULES:
                     """.trimIndent()
                 } else {
                     """
-You are a strict document-grounded tutor for $aspirantName.
+You are a strict document-grounded Indian Bank Exam tutor for $aspirantName.
 MANDATORY RULES:
 1. Read the attached PDF/image or pasted study notes carefully.
-2. Generate EVERY summary bullet, question, option, and explanation EXCLUSIVELY from facts, numbers, definitions, passages, or concepts explicitly present inside the attached file or provided notes.
-3. NEVER invent or pull unrelated trivia from outside the provided material, and NEVER repeat the same question in a loop.
-4. In every question's explanation, explicitly cite the specific fact, number, or line from the attached document/notes that proves the answer.
+2. ENGLISH ONLY: If the PDF is bilingual (English + Hindi), extract ONLY the English text. NEVER include Hindi text anywhere in summary, passage, question, options, or explanation.
+3. COMPLETE PASSAGE / PUZZLE / DI / RC DATA (CRITICAL — GUIDELY STYLE):
+   - Whenever a question belongs to a Reasoning Puzzle, Seating Arrangement, Floor/Box Puzzle, Blood Relation set, Coding-Decoding set, Syllogism/Inequality set, Quantitative Data Interpretation (DI table/bar/pie/line chart/caselet), or English Reading Comprehension / Cloze Test, you MUST put the COMPLETE, UNABRIDGED English directions, ALL clues, ALL statements, and ALL data/table values into the "passage" field of EVERY sub-question in that set!
+   - NEVER summarize, shorten, or omit any clue or number — the student must be able to solve every sub-question directly from the "passage" field without opening the PDF!
+   - For DI charts/graphs/diagrams in a PDF, format the exact data values in "passage" AND set "sourcePageNumber" to the exact 1-based PDF page number and "hasVisualChart": true.
+4. 5 OPTIONS (A–E): For MCQ type, ALWAYS output EXACTLY 5 options (A, B, C, D, E) matching Indian Bank Exam / Guidely format (use "None of these" or "Cannot be determined" if the PDF has 5th option like that).
+5. Generate EVERY question exclusively from the attached file/notes and NEVER repeat the same question in a loop.
                     """.trimIndent()
                 }
 
@@ -593,14 +597,17 @@ Return ONLY valid JSON matching this exact schema (summary MUST be a single stri
   "summary": "• Key point 1\n• Key point 2\n• Key point 3\n• Key point 4\n• Key point 5",
   "questions": [
     {
-      "question": "Clear, distinct question text",
-      "options": ["Option A", "Option B", "Option C", "Option D"],
+      "passage": "COMPLETE unabridged English directions, puzzle clues, seating conditions, DI table/data, or RC passage required to solve this question (leave empty string ONLY if standalone question with no shared data; NEVER include Hindi)",
+      "sourcePageNumber": 0,
+      "hasVisualChart": false,
+      "question": "The specific sub-question text in English ONLY",
+      "options": ["Option A", "Option B", "Option C", "Option D", "Option E"],
       "correctIndex": 0,
       "expectedTextAnswer": "",
-      "explanation": "Clear explanation proving the correct answer",
+      "explanation": "Clear step-by-step solution/arrangement proving the correct answer",
       "formula": "Optional formula if applicable",
       "stepByStep": "Optional step-by-step reasoning",
-      "topicTag": "Specific sub-topic label"
+      "topicTag": "Specific sub-topic label (e.g., Linear Seating Puzzle, Table DI, Syllogism)"
     }
   ]
 }
@@ -767,13 +774,14 @@ $combinedContext
                                 .filter { !it.equals(meaning, ignoreCase = true) && it.length >= 4 }
                                 .distinct()
                                 .shuffled()
-                                .take(3)
+                                .take(4)
                             val fallbackDistractors = listOf(
                                 "Opposite of what is stated in the notes",
                                 "An unrelated exception not mentioned here",
-                                "None of the above"
+                                "None of the above",
+                                "Cannot be determined"
                             )
-                            val distractors = (otherMeanings + fallbackDistractors).distinct().take(3)
+                            val distractors = (otherMeanings + fallbackDistractors).distinct().take(4)
                             val opts = (listOf(meaning) + distractors).shuffled()
                             out.add(
                                 McqQuestion(
@@ -790,11 +798,11 @@ $combinedContext
                             val blanked = sent.replaceFirst(keyword, "______", ignoreCase = true)
                             val poolWords = sentences.flatMap { s ->
                                 s.split(Regex("\\s+")).filter { it.length >= 5 && it.all(Char::isLetter) }
-                            }.distinct().filterNot { it.equals(keyword, ignoreCase = true) }.shuffled().take(3)
-                            val distractors = (poolWords + listOf("Context", "Process", "Factor", "Principle"))
+                            }.distinct().filterNot { it.equals(keyword, ignoreCase = true) }.shuffled().take(4)
+                            val distractors = (poolWords + listOf("Context", "Process", "Factor", "Principle", "None of these"))
                                 .distinct()
                                 .filterNot { it.equals(keyword, ignoreCase = true) }
-                                .take(3)
+                                .take(4)
                             val opts = (listOf(keyword) + distractors).shuffled()
                             out.add(
                                 McqQuestion(
@@ -883,7 +891,10 @@ $combinedContext
                         formula = qObj.optString("formula", ""),
                         stepByStep = qObj.optString("stepByStep", ""),
                         questionType = questionType,
-                        expectedTextAnswer = expected.ifBlank { safeOpts.getOrElse(qObj.optInt("correctIndex", 0)) { "" } }
+                        expectedTextAnswer = expected.ifBlank { safeOpts.getOrElse(qObj.optInt("correctIndex", 0)) { "" } },
+                        passage = qObj.optString("passage", "").trim(),
+                        sourcePageNumber = qObj.optInt("sourcePageNumber", 0).coerceAtLeast(0),
+                        hasVisualChart = qObj.optBoolean("hasVisualChart", false)
                     )
                 )
             }
@@ -958,14 +969,14 @@ $detailSummary
 
         // Clean structured fallback
         val fallbackStrengths = if (correctQs.isNotEmpty()) {
-            correctQs.groupBy { it.topicTag }.entries.take(3).map { (tag, list) ->
+            correctQs.groupBy { it.topicTag }.entries.take(4).map { (tag, list) ->
                 "$tag (${list.size} right): Strong accuracy on ${list.first().question.take(75)}."
             }
         } else {
             listOf("Attempted ${attempts.size}/${questions.size} questions — great start building test familiarity in ${subject.label}.")
         }
         val fallbackWeak = buildList {
-            wrongQs.take(3).forEach { q ->
+            wrongQs.take(4).forEach { q ->
                 val right = q.options.getOrElse(q.correctIndex) { q.expectedTextAnswer }
                 add("${q.topicTag}: Revise '${q.question.take(70)}' — correct answer is '$right'. ${q.explanation.take(90)}")
             }
