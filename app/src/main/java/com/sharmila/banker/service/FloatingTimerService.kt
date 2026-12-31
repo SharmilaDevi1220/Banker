@@ -7,6 +7,7 @@ import android.app.Service
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.IBinder
@@ -15,6 +16,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
@@ -23,8 +25,9 @@ import com.sharmila.banker.R
 import kotlin.math.abs
 
 /**
- * Floating Study Bubble Overlay (v3.0):
- * Draggable over YouTube / PDFs / other apps with 1-tap Minimize (tiny time pill) & Maximize (full controls).
+ * Floating Study Bubble Overlay (v3.4):
+ * - Minimized state: Compact emerald-bordered pill with the Banker App Icon + live time.
+ * - Expanded state: Modern icon controls (Banker App Icon to open app, Minimize, -1m, Pause/Play, +1m, Done).
  */
 class FloatingTimerService : Service() {
 
@@ -40,8 +43,10 @@ class FloatingTimerService : Service() {
     private lateinit var windowManager: WindowManager
     private var overlayView: View? = null
     private var layoutParams: WindowManager.LayoutParams? = null
+    private lateinit var appIconView: ImageView
     private lateinit var timeLabel: TextView
-    private lateinit var pauseResumeBtn: TextView
+    private lateinit var minimizeIconBtn: ImageView
+    private lateinit var pauseResumeIconBtn: ImageView
     private lateinit var minusBtn: TextView
     private lateinit var plusBtn: TextView
     private lateinit var controlsRow: LinearLayout
@@ -63,6 +68,7 @@ class FloatingTimerService : Service() {
                         currentSeconds--
                         if (currentSeconds == 0L) {
                             isRunning = false
+                            updatePausePlayIcon()
                             AlarmSoundHelper.startAlarm(this@FloatingTimerService)
                         }
                     } else isRunning = false
@@ -86,6 +92,7 @@ class FloatingTimerService : Service() {
             attachFloatingBubble()
             handler.post(tickRunnable)
         } else {
+            updatePausePlayIcon()
             applyBubbleSizeAndMode()
             updateTimeText()
         }
@@ -102,11 +109,13 @@ class FloatingTimerService : Service() {
         manager.createNotificationChannel(channel)
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("Banker Study Bubble Active")
-            .setContentText("Focus timer running over your reference apps. Tap bubble to minimize/maximize.")
+            .setContentText("Focus timer running over your study apps. Tap bubble to expand or minimize.")
             .setSmallIcon(R.drawable.ic_banker_notification)
             .setOngoing(true)
             .build()
     }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private fun attachFloatingBubble() {
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
@@ -114,27 +123,43 @@ class FloatingTimerService : Service() {
         rootContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(16, 14, 16, 14)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
         }
 
         val topRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
+            gravity = Gravity.CENTER_VERTICAL
         }
 
-        minusBtn = makeControlButton("−") {
-            currentSeconds = (currentSeconds - 60L).coerceAtLeast(0L)
-            updateTimeText()
+        // Banker App Icon — visible in BOTH minimized pill and expanded card!
+        appIconView = ImageView(this).apply {
+            setImageResource(R.mipmap.ic_launcher)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(24), dp(24)).apply {
+                marginEnd = dp(6)
+            }
+            contentDescription = "Banker App"
+            setOnClickListener {
+                if (isMinimized) {
+                    isMinimized = false
+                    applyBubbleSizeAndMode()
+                } else {
+                    val returnIntent = Intent(this@FloatingTimerService, MainActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    }
+                    startActivity(returnIntent)
+                }
+            }
         }
 
         timeLabel = TextView(this).apply {
             setTextColor(Color.WHITE)
-            textSize = 14f
+            textSize = 15f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             gravity = Gravity.CENTER
-            setPadding(6, 0, 6, 0)
+            setPadding(dp(4), 0, dp(4), 0)
             text = formatTime(currentSeconds)
             setOnClickListener {
-                // Tap time text when minimized to expand back!
                 if (isMinimized) {
                     isMinimized = false
                     applyBubbleSizeAndMode()
@@ -142,39 +167,57 @@ class FloatingTimerService : Service() {
             }
         }
 
-        plusBtn = makeControlButton("+") {
-            currentSeconds += 60L
-            updateTimeText()
-        }
-
-        topRow.addView(minusBtn)
-        topRow.addView(timeLabel)
-        topRow.addView(plusBtn)
-
-        controlsRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(0, 4, 0, 0)
-        }
-
-        val minimizeBtn = makeControlButton("▁") {
+        minimizeIconBtn = makeCircularIconButton(
+            resId = android.R.drawable.arrow_down_float,
+            bgHex = "#243B53",
+            tintHex = "#CBD5E1",
+            sizeDp = 24,
+            padDp = 5
+        ) {
             isMinimized = true
             applyBubbleSizeAndMode()
         }
 
-        val returnBtn = makeControlButton("↗") {
-            val returnIntent = Intent(this, MainActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            }
-            startActivity(returnIntent)
+        topRow.addView(appIconView)
+        topRow.addView(timeLabel)
+        topRow.addView(minimizeIconBtn)
+
+        controlsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, dp(8), 0, 0)
         }
 
-        pauseResumeBtn = makeControlButton("⏸") {
+        minusBtn = makePillTextButton("-1m") {
+            currentSeconds = (currentSeconds - 60L).coerceAtLeast(0L)
+            updateTimeText()
+        }
+
+        pauseResumeIconBtn = makeCircularIconButton(
+            resId = android.R.drawable.ic_media_pause,
+            bgHex = "#10B981",
+            tintHex = "#06141F",
+            sizeDp = 30,
+            padDp = 6
+        ) {
             isRunning = !isRunning
-            pauseResumeBtn.text = if (isRunning) "⏸" else "▶"
+            if (!isRunning) AlarmSoundHelper.stopAlarm()
+            updatePausePlayIcon()
         }
 
-        val completeBtn = makeControlButton("✓") {
+        plusBtn = makePillTextButton("+1m") {
+            currentSeconds += 60L
+            updateTimeText()
+        }
+
+        val completeIconBtn = makeCircularIconButton(
+            resId = android.R.drawable.ic_menu_save,
+            bgHex = "#1E3A5F",
+            tintHex = "#34D399",
+            sizeDp = 30,
+            padDp = 6
+        ) {
+            AlarmSoundHelper.stopAlarm()
             sendBroadcast(Intent(ACTION_TIMER_COMPLETED).apply {
                 setPackage(packageName)
                 putExtra(EXTRA_ELAPSED_SECONDS, elapsedSeconds)
@@ -182,18 +225,17 @@ class FloatingTimerService : Service() {
             stopSelf()
         }
 
-        controlsRow.addView(minimizeBtn)
-        controlsRow.addView(returnBtn)
-        controlsRow.addView(pauseResumeBtn)
-        controlsRow.addView(completeBtn)
+        controlsRow.addView(minusBtn)
+        controlsRow.addView(pauseResumeIconBtn)
+        controlsRow.addView(plusBtn)
+        controlsRow.addView(completeIconBtn)
 
         rootContainer.addView(topRow)
         rootContainer.addView(controlsRow)
 
-        val sizePx = (144 * resources.displayMetrics.density).toInt()
         val params = WindowManager.LayoutParams(
-            sizePx,
-            sizePx,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
@@ -244,47 +286,98 @@ class FloatingTimerService : Service() {
         windowManager.addView(rootContainer, params)
     }
 
+    private fun updatePausePlayIcon() {
+        if (::pauseResumeIconBtn.isInitialized) {
+            pauseResumeIconBtn.setImageResource(
+                if (isRunning) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
+            )
+        }
+    }
+
     private fun applyBubbleSizeAndMode() {
         val density = resources.displayMetrics.density
         val params = layoutParams ?: return
         if (isMinimized) {
-            minusBtn.visibility = View.GONE
-            plusBtn.visibility = View.GONE
+            minimizeIconBtn.visibility = View.GONE
             controlsRow.visibility = View.GONE
-            timeLabel.textSize = 13f
+            appIconView.layoutParams = LinearLayout.LayoutParams(dp(24), dp(24)).apply {
+                marginEnd = dp(6)
+            }
+            timeLabel.textSize = 13.5f
+            rootContainer.setPadding(dp(8), dp(6), dp(12), dp(6))
             rootContainer.background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = 24f * density
-                setColor(Color.parseColor("#E60F2A4A"))
-                setStroke(3, Color.parseColor("#10B981"))
+                setColor(Color.parseColor("#EB0B1B2E"))
+                setStroke(dp(2), Color.parseColor("#10B981"))
             }
-            params.width = (84 * density).toInt()
-            params.height = (38 * density).toInt()
         } else {
-            minusBtn.visibility = View.VISIBLE
-            plusBtn.visibility = View.VISIBLE
+            minimizeIconBtn.visibility = View.VISIBLE
             controlsRow.visibility = View.VISIBLE
-            timeLabel.textSize = 14f
-            rootContainer.background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#F00F2A4A"))
-                setStroke(4, Color.parseColor("#10B981"))
+            appIconView.layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply {
+                marginEnd = dp(8)
             }
-            val sizePx = (148 * density).toInt()
-            params.width = sizePx
-            params.height = sizePx
+            timeLabel.textSize = 16f
+            rootContainer.setPadding(dp(12), dp(10), dp(12), dp(10))
+            rootContainer.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 22f * density
+                setColor(Color.parseColor("#F20B1B2E"))
+                setStroke(dp(2), Color.parseColor("#10B981"))
+            }
         }
+        params.width = WindowManager.LayoutParams.WRAP_CONTENT
+        params.height = WindowManager.LayoutParams.WRAP_CONTENT
         if (overlayView?.isAttachedToWindow == true) {
             windowManager.updateViewLayout(rootContainer, params)
         }
     }
 
-    private fun makeControlButton(symbol: String, onClick: () -> Unit): TextView {
+    private fun makeCircularIconButton(
+        resId: Int,
+        bgHex: String,
+        tintHex: String,
+        sizeDp: Int,
+        padDp: Int,
+        onClick: () -> Unit
+    ): ImageView {
+        return ImageView(this).apply {
+            setImageResource(resId)
+            setColorFilter(Color.parseColor(tintHex))
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(dp(padDp), dp(padDp), dp(padDp), dp(padDp))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor(bgHex))
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)).apply {
+                marginStart = dp(4)
+                marginEnd = dp(4)
+            }
+            setOnClickListener { onClick() }
+        }
+    }
+
+    private fun makePillTextButton(label: String, onClick: () -> Unit): TextView {
         return TextView(this).apply {
-            text = symbol
+            text = label
             setTextColor(Color.parseColor("#E2F8F0"))
-            textSize = 14f
-            setPadding(8, 4, 8, 4)
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(5), dp(8), dp(5))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 14f * resources.displayMetrics.density
+                setColor(Color.parseColor("#1E293B"))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginStart = dp(3)
+                marginEnd = dp(3)
+            }
             setOnClickListener { onClick() }
         }
     }
