@@ -14,6 +14,7 @@ import com.sharmila.banker.data.BankerStorage
 import com.sharmila.banker.data.PersistedBankerData
 import com.sharmila.banker.model.*
 import com.sharmila.banker.notifications.MotivationAlarmReceiver
+import com.sharmila.banker.service.AlarmSoundHelper
 import com.sharmila.banker.update.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -272,6 +273,8 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
     val mcqElapsedSeconds: StateFlow<Long> = _mcqElapsedSeconds.asStateFlow()
     private val _materialElapsedSeconds = MutableStateFlow(0L)
     val materialElapsedSeconds: StateFlow<Long> = _materialElapsedSeconds.asStateFlow()
+    private val _materialSessionTotalSeconds = MutableStateFlow(0L)
+    val materialSessionTotalSeconds: StateFlow<Long> = _materialSessionTotalSeconds.asStateFlow()
     private var isStudyTabActive = false
     private val _updateState = MutableStateFlow(AppUpdateUiState())
     val updateState: StateFlow<AppUpdateUiState> = _updateState.asStateFlow()
@@ -395,6 +398,7 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
                 delay(1000L)
                 val session = _uiState.value.studyMaterialSession ?: break
                 if (!session.isStarted || session.isPaused || session.isSubmitted) continue
+                _materialSessionTotalSeconds.value = _materialSessionTotalSeconds.value + 1L
                 val q = session.questions.getOrNull(session.currentQuestionIndex) ?: break
                 if (!session.attempts.containsKey(q.id)) {
                     _materialElapsedSeconds.value = _materialElapsedSeconds.value + 1L
@@ -714,9 +718,11 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
                 isSubmitted = false,
                 language = outputLanguage,
                 customPrompt = customPrompt.trim(),
-                sourceNotesSnapshot = linkOrNotes.trim().take(12_000)
+                sourceNotesSnapshot = linkOrNotes.trim().take(12_000),
+                sourceFileUriString = fileUri?.toString().orEmpty()
             )
             _materialElapsedSeconds.value = 0L
+            _materialSessionTotalSeconds.value = 0L
             _uiState.update {
                 it.copy(
                     isAnalyzingMaterial = false,
@@ -787,7 +793,7 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
         val totalQs = session.questions.size.coerceAtLeast(1)
         val correctCount = session.questions.count { session.attempts[it.id]?.isCorrect == true }
         val accuracyPct = ((correctCount * 100.0) / totalQs).toInt()
-        val totalDur = session.attempts.values.sumOf { it.durationSeconds } + _materialElapsedSeconds.value
+        val totalDur = maxOf(_materialSessionTotalSeconds.value, session.attempts.values.sumOf { it.durationSeconds })
         val todayStr = LocalDate.now().format(DateTimeFormatter.ofPattern("MM/dd/yyyy"))
 
         val attemptSummary = QuizAttemptSummary(
@@ -813,7 +819,8 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
                 latestScore = correctCount,
                 dateLabel = todayStr,
                 attemptHistory = listOf(attemptSummary) + existingRecord.attemptHistory.take(14),
-                lastAttempts = session.attempts
+                lastAttempts = session.attempts,
+                latestDurationSeconds = totalDur
             )
         } else {
             SavedAiQuizRecord(
@@ -831,7 +838,8 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
                 latestScore = correctCount,
                 dateLabel = todayStr,
                 attemptHistory = listOf(attemptSummary),
-                lastAttempts = session.attempts
+                lastAttempts = session.attempts,
+                latestDurationSeconds = totalDur
             )
         }
 
@@ -875,6 +883,7 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
         val session = _uiState.value.studyMaterialSession ?: return
         stopMaterialMcqTimer()
         _materialElapsedSeconds.value = 0L
+        _materialSessionTotalSeconds.value = 0L
         _uiState.update {
             it.copy(
                 studyMaterialSession = session.copy(
@@ -1555,30 +1564,20 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun playTimerCompletionAlarm() {
         stopTimerAlarm()
-        runCatching {
-            val ctx = getApplication<Application>().applicationContext
-            val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-            val ringtone = RingtoneManager.getRingtone(ctx, alarmUri)
-            ringtone?.audioAttributes = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ALARM)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build()
-            ringtone?.play()
-            activeTimerRingtone = ringtone
-            _uiState.update { it.copy(isTimerAlarmRinging = true) }
-            alarmAutoStopJob?.cancel()
-            alarmAutoStopJob = viewModelScope.launch {
-                delay(20_000L)
-                stopTimerAlarm()
-            }
+        val ctx = getApplication<Application>().applicationContext
+        AlarmSoundHelper.startAlarm(ctx, 20_000L)
+        _uiState.update { it.copy(isTimerAlarmRinging = true) }
+        alarmAutoStopJob?.cancel()
+        alarmAutoStopJob = viewModelScope.launch {
+            delay(20_000L)
+            stopTimerAlarm()
         }
     }
 
     fun stopTimerAlarm() {
         alarmAutoStopJob?.cancel()
         alarmAutoStopJob = null
+        AlarmSoundHelper.stopAlarm()
         runCatching { activeTimerRingtone?.stop() }
         activeTimerRingtone = null
         _uiState.update { it.copy(isTimerAlarmRinging = false) }
@@ -1586,7 +1585,7 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
 
     /** Bug #10 Fix: Completing a timer logs study seconds ONLY — never inflates quiz/question counts! */
     fun completeTimerSession(extraSeconds: Long = 0L) {
-        val wasStopwatchWithProgress = _uiState.value.timerMode == TimerMode.STOPWATCH && _uiState.value.timerSeconds >= 5L
+        val wasStopwatchWithProgress = _uiState.value.timerMode == TimerMode.STOPWATCH && _uiState.value.timerSeconds >= 1L
         stopTimerJob()
         if (wasStopwatchWithProgress) {
             playTimerCompletionAlarm()
