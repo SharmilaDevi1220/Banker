@@ -18,7 +18,8 @@ data class PersistedBankerData(
     val flashcards: List<FlashcardItem> = BankerRepository.initialFlashcards(),
     val savedAiQuizzes: List<SavedAiQuizRecord> = emptyList(),
     val customTimers: List<CustomTimerPreset> = BankerSeedDefaults.defaultCustomTimers(),
-    val syllabusUnits: List<SyllabusUnitItem> = BankerSeedDefaults.defaultSyllabusUnits()
+    val syllabusUnits: List<SyllabusUnitItem> = BankerSeedDefaults.defaultSyllabusUnits(),
+    val countdowns: List<CountdownItem> = BankerSeedDefaults.defaultCountdowns()
 )
 
 class BankerStorage(context: Context) {
@@ -108,7 +109,16 @@ class BankerStorage(context: Context) {
                         )
                     }
                 )
-            }.ifEmpty { BankerSeedDefaults.defaultSyllabusUnits() }
+            }.ifEmpty { BankerSeedDefaults.defaultSyllabusUnits() },
+            countdowns = (raw.countdowns ?: emptyList()).mapNotNull { cd ->
+                if (cd == null || cd.title == null) null
+                else cd.copy(
+                    id = cd.id ?: java.util.UUID.randomUUID().toString(),
+                    type = cd.type ?: CountdownType.EXAM,
+                    targetDateIso = cd.targetDateIso ?: LocalDate.now().plusDays(25).toString(),
+                    subjectName = cd.subjectName ?: ""
+                )
+            }.ifEmpty { BankerSeedDefaults.defaultCountdowns() }
         )
     }
 
