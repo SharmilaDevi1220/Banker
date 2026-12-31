@@ -24,7 +24,10 @@ import com.sharmila.banker.ui.theme.OpalDarkPalette
 import com.sharmila.banker.ui.theme.OpalLightPalette
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.compose.runtime.mutableIntStateOf
+import com.sharmila.banker.notifications.CountdownReminderReceiver
 import com.sharmila.banker.notifications.MotivationAlarmReceiver
+import com.sharmila.banker.widget.CountdownWidgetProvider
 import com.sharmila.banker.notifications.StudyReminderWorker
 import com.sharmila.banker.service.FloatingTimerService
 import com.sharmila.banker.ui.BankerApp
@@ -40,6 +43,12 @@ class MainActivity : ComponentActivity() {
     private var pendingFloatingSeconds: Long? = null
     private var pendingFloatingCountdown: Boolean = true
     private var pendingInstallApk: File? = null
+    private val openCountdownSignal = mutableIntStateOf(0)
+
+    companion object {
+        const val EXTRA_OPEN_SECTION = "extra_open_section"
+        const val SECTION_COUNTDOWN = "countdown"
+    }
 
     private val timerCompletedReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -61,6 +70,9 @@ class MainActivity : ComponentActivity() {
         StudyReminderWorker.scheduleAll(this)
         val profile = viewModel.uiState.value.profile
         MotivationAlarmReceiver.scheduleDailyMotivation(this, profile.motivationHour, profile.motivationMinute)
+        CountdownReminderReceiver.scheduleDaily9Am(this)
+        CountdownWidgetProvider.refreshAllWidgets(this)
+        handleDeepLinkIntent(intent)
 
         ContextCompat.registerReceiver(
             this,
@@ -90,9 +102,22 @@ class MainActivity : ComponentActivity() {
                     },
                     onInstallDownloadedApk = { apkFile ->
                         installUpdateApk(apkFile)
-                    }
+                    },
+                    openCountdownSignal = openCountdownSignal.intValue
                 )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleDeepLinkIntent(intent)
+    }
+
+    private fun handleDeepLinkIntent(intent: Intent?) {
+        if (intent?.getStringExtra(EXTRA_OPEN_SECTION) == SECTION_COUNTDOWN) {
+            openCountdownSignal.intValue += 1
         }
     }
 
