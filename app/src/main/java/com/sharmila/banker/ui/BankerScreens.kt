@@ -1,7 +1,12 @@
 package com.sharmila.banker.ui
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.pdf.PdfRenderer
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.speech.tts.TextToSpeech
@@ -75,6 +80,102 @@ private fun buildTtsQuestionWithOptions(q: McqQuestion): String {
             append(". ")
             q.options.forEachIndexed { idx, opt ->
                 append("Option ${'A' + idx}: $opt. ")
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun GuidelyPassageAndChartCard(
+    passage: String,
+    sourceFileUriString: String = "",
+    sourcePageNumber: Int = 0,
+    hasVisualChart: Boolean = false
+) {
+    val c = LocalBankerColors.current
+    val context = LocalContext.current
+    var showPdfPageImage by remember(sourcePageNumber, sourceFileUriString) { mutableStateOf(hasVisualChart) }
+
+    // Render attached PDF page bitmap on demand (for DI bar/pie/line charts & visual diagrams)
+    val pageBitmap by produceState<Bitmap?>(initialValue = null, sourceFileUriString, sourcePageNumber, showPdfPageImage) {
+        value = if (showPdfPageImage && sourcePageNumber > 0 && sourceFileUriString.isNotBlank()) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    val uri = Uri.parse(sourceFileUriString)
+                    context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                        PdfRenderer(pfd).use { renderer ->
+                            val idx = (sourcePageNumber - 1).coerceIn(0, (renderer.pageCount - 1).coerceAtLeast(0))
+                            renderer.openPage(idx).use { page ->
+                                val targetW = 1080
+                                val targetH = ((page.height.toFloat() / page.width.coerceAtLeast(1).toFloat()) * targetW).toInt().coerceIn(400, 1800)
+                                val bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+                                bmp.eraseColor(android.graphics.Color.WHITE)
+                                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                bmp
+                            }
+                        }
+                    }
+                }.getOrNull()
+            }
+        } else null
+    }
+
+    if (passage.isNotBlank() || (sourcePageNumber > 0 && sourceFileUriString.isNotBlank())) {
+        Surface(
+            color = c.sunk,
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.2.dp, c.accent.copy(alpha = 0.45f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(Modifier.fillMaxWidth().padding(11.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (sourcePageNumber > 0) "📘 Directions & Data (Page $sourcePageNumber)" else "📘 Directions & Puzzle / Passage Data",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        color = c.accent
+                    )
+                    if (sourcePageNumber > 0 && sourceFileUriString.isNotBlank()) {
+                        TextButton(
+                            onClick = { showPdfPageImage = !showPdfPageImage },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                        ) {
+                            Text(
+                                if (showPdfPageImage) "Hide Chart/Page ▲" else "📊 View PDF Page $sourcePageNumber ▼",
+                                fontSize = 11.sp,
+                                color = BankerEmerald,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+                if (passage.isNotBlank()) {
+                    Text(
+                        text = passage,
+                        fontSize = 12.5.sp,
+                        lineHeight = 18.sp,
+                        color = c.textPrimary
+                    )
+                }
+                if (showPdfPageImage && pageBitmap != null) {
+                    Surface(
+                        color = androidx.compose.ui.graphics.Color.White,
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, c.border)
+                    ) {
+                        Image(
+                            bitmap = pageBitmap!!.asImageBitmap(),
+                            contentDescription = "PDF Page $sourcePageNumber Chart",
+                            contentScale = ContentScale.FillWidth,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
             }
         }
     }
@@ -794,6 +895,9 @@ private fun SubjectStudyScreen(
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
+                                if (currentMcq.passage.isNotBlank()) {
+                                    GuidelyPassageAndChartCard(passage = currentMcq.passage)
+                                }
                                 Text(currentMcq.question, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                                 currentMcq.options.forEachIndexed { idx, opt ->
                                     BrilliantSpringMcqOption(
@@ -1304,8 +1408,24 @@ private fun TimerScreen(
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Timer & Stopwatch", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                IconButton(onClick = { viewModel.setFlipClockFullscreen(true) }) {
-                    Icon(Icons.Default.Fullscreen, contentDescription = "Full-Screen Flip Clock", tint = BankerGold)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = {
+                            if (state.isTimerAlarmRinging) viewModel.stopTimerAlarm()
+                            else viewModel.playTimerCompletionAlarm()
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            if (state.isTimerAlarmRinging) "🔇 Stop" else "🔊 Test Sound",
+                            fontSize = 11.5.sp,
+                            color = if (state.isTimerAlarmRinging) BankerDanger else BankerEmerald,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    IconButton(onClick = { viewModel.setFlipClockFullscreen(true) }) {
+                        Icon(Icons.Default.Fullscreen, contentDescription = "Full-Screen Flip Clock", tint = BankerGold)
+                    }
                 }
             }
         }
@@ -2067,7 +2187,8 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Text(rec.dateLabel, fontSize = 10.5.sp, color = c.textSecondary)
+                                            val recDur = rec.latestDurationSeconds.takeIf { it > 0L } ?: rec.attemptHistory.firstOrNull()?.durationSeconds ?: 0L
+                                            Text("${rec.dateLabel} · ⏱ ${formatMmSs(recDur)}", fontSize = 10.5.sp, color = c.textSecondary)
                                             IconButton(
                                                 onClick = { viewModel.deleteSavedQuiz(rec.id) },
                                                 modifier = Modifier.size(24.dp)
@@ -2211,7 +2332,17 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
                                     Surface(color = c.sunk, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, c.border)) {
                                         Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
-                                                Text("${origIdx + 1}. ${rq.question}", fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp, modifier = Modifier.weight(1f))
+                                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    if (rq.passage.isNotBlank() || rq.sourcePageNumber > 0) {
+                                                        GuidelyPassageAndChartCard(
+                                                            passage = rq.passage,
+                                                            sourceFileUriString = session.sourceFileUriString,
+                                                            sourcePageNumber = rq.sourcePageNumber,
+                                                            hasVisualChart = rq.hasVisualChart
+                                                        )
+                                                    }
+                                                    Text("${origIdx + 1}. ${rq.question}", fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
+                                                }
                                                 IconButton(onClick = { speakAloud(buildTtsQuestionWithOptions(rq)) }, modifier = Modifier.size(28.dp)) {
                                                     Icon(Icons.Default.VolumeUp, contentDescription = "Read Aloud", tint = c.accent, modifier = Modifier.size(16.dp))
                                                 }
@@ -2256,10 +2387,14 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
                             val q = session.questions.getOrNull(session.currentQuestionIndex)
                             if (q != null) {
                                 val attempt = session.attempts[q.id]
+                                val overallQuizSec = viewModel.materialSessionTotalSeconds.collectAsState().value
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    Text("Q${session.currentQuestionIndex + 1}/${session.questions.size} · ${session.subject.shortLabel}", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    Column {
+                                        Text("Q${session.currentQuestionIndex + 1}/${session.questions.size} · ${session.subject.shortLabel}", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                        Text("Overall: ${formatMmSs(overallQuizSec)}", fontSize = 11.sp, color = BankerEmerald, fontWeight = FontWeight.SemiBold)
+                                    }
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Text("⏱ ", fontSize = 12.sp)
+                                        Text("Q ⏱ ", fontSize = 11.5.sp, color = c.textSecondary)
                                         FinmaRollingDigits(
                                             text = if (attempt != null) formatMmSs(attempt.durationSeconds) else formatMmSs(viewModel.materialElapsedSeconds.collectAsState().value),
                                             color = BankerGold, fontWeight = FontWeight.Bold, fontSize = 12.sp
@@ -2300,6 +2435,12 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
                                         }
                                     }
                                 } else {
+                                    GuidelyPassageAndChartCard(
+                                        passage = q.passage,
+                                        sourceFileUriString = session.sourceFileUriString,
+                                        sourcePageNumber = q.sourcePageNumber,
+                                        hasVisualChart = q.hasVisualChart
+                                    )
                                     Text(q.question, fontWeight = FontWeight.Medium, fontSize = 13.5.sp)
 
                                     if (q.questionType == QuizQuestionType.MCQ || q.questionType == QuizQuestionType.TRUE_FALSE) {
@@ -2770,16 +2911,18 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(rec.title, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Time", fontWeight = FontWeight.Bold, fontSize = 11.5.sp, color = c.textSecondary)
+                        Text("Date", fontWeight = FontWeight.Bold, fontSize = 11.5.sp, color = c.textSecondary)
                         Text("Score", fontWeight = FontWeight.Bold, fontSize = 11.5.sp, color = c.textSecondary)
                         Text("Accuracy", fontWeight = FontWeight.Bold, fontSize = 11.5.sp, color = c.textSecondary)
+                        Text("Total Time", fontWeight = FontWeight.Bold, fontSize = 11.5.sp, color = c.textSecondary)
                     }
                     HorizontalDivider()
                     rec.attemptHistory.take(6).forEach { row ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(row.dateLabel, fontSize = 12.sp, color = c.accent)
-                            Text("${row.score}/${row.total}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            Text("${row.accuracyPct}%", fontSize = 12.sp, color = BankerEmerald, fontWeight = FontWeight.Bold)
+                            Text(row.dateLabel, fontSize = 11.5.sp, color = c.accent)
+                            Text("${row.score}/${row.total}", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                            Text("${row.accuracyPct}%", fontSize = 11.5.sp, color = BankerEmerald, fontWeight = FontWeight.Bold)
+                            Text(formatMmSs(row.durationSeconds), fontSize = 11.5.sp, color = BankerGold, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
