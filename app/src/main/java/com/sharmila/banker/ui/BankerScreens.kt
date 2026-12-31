@@ -48,7 +48,14 @@ import com.sharmila.banker.viewmodel.BankerUiState
 import com.sharmila.banker.viewmodel.BankerViewModel
 import kotlinx.coroutines.delay
 import java.io.File
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
+import androidx.compose.foundation.lazy.rememberLazyListState
+import com.sharmila.banker.widget.CountdownWidgetProvider
+import java.time.Duration
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 
 private fun formatMmSs(seconds: Long): String {
     val safe = seconds.coerceAtLeast(0L)
@@ -247,11 +254,140 @@ private fun inspectUriMetadata(context: Context, uri: Uri): Pair<String, String>
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
+
+/**
+ * Bug #1 (v3.4): Renders the attached PDF's solution page image INSIDE the AI Analysis box
+ * ONLY AFTER the user completes and submits the quiz (never during active quiz taking).
+ */
+@Composable
+private fun PostSubmitSolutionImageCard(
+    sourceFileUriString: String,
+    solutionPageNumber: Int,
+    fallbackQuestionPageNumber: Int
+) {
+    if (sourceFileUriString.isBlank()) return
+    val context = LocalContext.current
+    val c = LocalBankerColors.current
+    val initialPage = when {
+        solutionPageNumber > 0 -> solutionPageNumber
+        fallbackQuestionPageNumber > 0 -> fallbackQuestionPageNumber + 1
+        else -> 1
+    }
+    var showSolutionImg by remember(sourceFileUriString, solutionPageNumber) {
+        mutableStateOf(solutionPageNumber > 0)
+    }
+    var activePage by remember(sourceFileUriString, initialPage) { mutableIntStateOf(initialPage) }
+    var totalPages by remember(sourceFileUriString) { mutableIntStateOf(0) }
+
+    val pageBitmap by produceState<Bitmap?>(
+        initialValue = null,
+        sourceFileUriString,
+        activePage,
+        showSolutionImg
+    ) {
+        value = if (showSolutionImg && sourceFileUriString.isNotBlank()) {
+            runCatching {
+                val uri = Uri.parse(sourceFileUriString)
+                context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                    PdfRenderer(pfd).use { renderer ->
+                        totalPages = renderer.pageCount
+                        if (renderer.pageCount > 0) {
+                            val idx = (activePage - 1).coerceIn(0, renderer.pageCount - 1)
+                            renderer.openPage(idx).use { page ->
+                                val scale = (1100f / page.width.coerceAtLeast(1)).coerceIn(1f, 2.2f)
+                                val bmp = Bitmap.createBitmap(
+                                    (page.width * scale).toInt().coerceAtLeast(1),
+                                    (page.height * scale).toInt().coerceAtLeast(1),
+                                    Bitmap.Config.ARGB_8888
+                                )
+                                bmp.eraseColor(android.graphics.Color.WHITE)
+                                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                bmp
+                            }
+                        } else null
+                    }
+                }
+            }.getOrNull()
+        } else null
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (solutionPageNumber > 0) "Solution Image (PDF Page $activePage)" else "Attach PDF Solution Page",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = BankerEmerald
+            )
+            TextButton(
+                onClick = { showSolutionImg = !showSolutionImg },
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+            ) {
+                Text(
+                    if (showSolutionImg) "Hide Image ▲" else "View Solution Image ▼",
+                    fontSize = 11.sp,
+                    color = c.accent
+                )
+            }
+        }
+        if (showSolutionImg) {
+            if (pageBitmap != null) {
+                Surface(
+                    color = androidx.compose.ui.graphics.Color.White,
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, c.border),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Image(
+                        bitmap = pageBitmap!!.asImageBitmap(),
+                        contentDescription = "Solution PDF Page $activePage",
+                        contentScale = ContentScale.FillWidth,
+                        modifier = Modifier.fillMaxWidth().padding(4.dp)
+                    )
+                }
+                if (totalPages > 1) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = { activePage = (activePage - 1).coerceAtLeast(1) },
+                            enabled = activePage > 1,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+                        ) { Text("← Prev Page", fontSize = 11.sp) }
+                        Text("Page $activePage / $totalPages", fontSize = 11.sp, color = c.textSecondary)
+                        OutlinedButton(
+                            onClick = { activePage = (activePage + 1).coerceAtMost(totalPages) },
+                            enabled = activePage < totalPages,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+                        ) { Text("Next Page →", fontSize = 11.sp) }
+                    }
+                }
+            } else {
+                Text(
+                    "Unable to render PDF page (ensure the original PDF file is still accessible on your device).",
+                    fontSize = 11.sp,
+                    color = c.textSecondary
+                )
+            }
+        }
+    }
+}
+
 @Composable
 fun BankerApp(
     viewModel: BankerViewModel,
     onLaunchFloatingTimer: (Long, Boolean) -> Unit,
-    onInstallDownloadedApk: (File) -> Unit = {}
+    onInstallDownloadedApk: (File) -> Unit = {},
+    openCountdownSignal: Int = 0
 ) {
     val state by viewModel.uiState.collectAsState()
     var activeTab by remember { mutableStateOf(BankerTab.DASHBOARD) }
@@ -265,6 +401,12 @@ fun BankerApp(
     // v1.6: Global In-App Auto-Update Modal Popup
     val globalUpdateState by viewModel.updateState.collectAsState()
     var dismissedUpdateTag by remember { mutableStateOf("") }
+
+    LaunchedEffect(openCountdownSignal) {
+        if (openCountdownSignal > 0) {
+            activeTab = BankerTab.DASHBOARD
+        }
+    }
 
     LaunchedEffect(activeTab) {
         viewModel.setStudyTabActive(activeTab == BankerTab.STUDY)
@@ -346,7 +488,7 @@ fun BankerApp(
                 .padding(padding)
         ) {
             when (activeTab) {
-                BankerTab.DASHBOARD -> DashboardScreen(state, viewModel, onInstallDownloadedApk)
+                BankerTab.DASHBOARD -> DashboardScreen(state, viewModel, onInstallDownloadedApk, openCountdownSignal)
                 BankerTab.STUDY -> SubjectStudyScreen(
                     state = state,
                     viewModel = viewModel,
@@ -574,7 +716,7 @@ fun BankerApp(
 }
 
 @Composable
-private fun DashboardScreen(state: BankerUiState, viewModel: BankerViewModel, onInstallDownloadedApk: (File) -> Unit) {
+private fun DashboardScreen(state: BankerUiState, viewModel: BankerViewModel, onInstallDownloadedApk: (File) -> Unit, openCountdownSignal: Int = 0) {
     val context = LocalContext.current
     var alarmHour by remember(state.profile.motivationHour) { mutableIntStateOf(state.profile.motivationHour) }
     var alarmMin by remember(state.profile.motivationMinute) { mutableIntStateOf(state.profile.motivationMinute) }
@@ -591,7 +733,26 @@ private fun DashboardScreen(state: BankerUiState, viewModel: BankerViewModel, on
         state.currentStreakCount()
     }
 
+    val listState = rememberLazyListState()
+    var showCountdownDialog by remember { mutableStateOf(false) }
+    var editingCountdown by remember { mutableStateOf<CountdownItem?>(null) }
+    var liveNowTick by remember { mutableStateOf(LocalDateTime.now()) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            liveNowTick = LocalDateTime.now()
+            delay(30_000L)
+        }
+    }
+
+    LaunchedEffect(openCountdownSignal) {
+        if (openCountdownSignal > 0) {
+            listState.animateScrollToItem(1)
+        }
+    }
+
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -625,6 +786,211 @@ private fun DashboardScreen(state: BankerUiState, viewModel: BankerViewModel, on
                         Text(upd.errorMessage, fontSize = 11.sp, color = c.danger)
                     }
                 }
+            }
+        }
+
+        // v3.4: Offline Exam, Subject & Daily Goal Countdowns + Home Screen Widget Pinning
+        item {
+            val c = LocalBankerColors.current
+            val today = liveNowTick.toLocalDate()
+            val todayStudyMin = (state.studySecondsByDate[today.toString()] ?: 0L) / 60L
+            val dailyGoalMin = state.profile.dailyGoalMinutes.toLong().coerceAtLeast(30L)
+            val remainingDailyMin = (dailyGoalMin - todayStudyMin).coerceAtLeast(0L)
+
+            OpalCard(glowAccent = if (openCountdownSignal > 0) c.emerald else null) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Exam, Subject & Daily Goal Countdowns", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = c.textPrimary)
+                        Text("100% Offline · Auto-updates live · 9 AM daily reminder", fontSize = 11.sp, color = c.textSecondary)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            editingCountdown = null
+                            showCountdownDialog = true
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+                    ) { Text("+ Add", fontSize = 11.5.sp, fontWeight = FontWeight.Bold) }
+                }
+
+                Spacer(Modifier.height(8.dp))
+
+                state.countdowns.forEach { cd ->
+                    val urgency = cd.urgency(today = today, remainingDailyMinutes = remainingDailyMin)
+                    val urgencyColor = when (urgency) {
+                        CountdownUrgency.GREEN -> BankerEmerald
+                        CountdownUrgency.YELLOW -> BankerGold
+                        CountdownUrgency.RED -> BankerDanger
+                    }
+                    val liveDisplay = if (cd.type == CountdownType.DAILY_GOAL) {
+                        if (remainingDailyMin <= 0L) "Target Completed!"
+                        else {
+                            val h = remainingDailyMin / 60L
+                            val m = remainingDailyMin % 60L
+                            if (h > 0L) "${h}h ${m}m left today" else "${m}m left today"
+                        }
+                    } else {
+                        val targetDate = runCatching { LocalDate.parse(cd.targetDateIso) }.getOrElse { today.plusDays(25) }
+                        val diff = Duration.between(liveNowTick, targetDate.atStartOfDay())
+                        if (diff.isNegative || diff.isZero) "0d 0h 0m"
+                        else {
+                            val totalMin = diff.toMinutes()
+                            val d = totalMin / (24L * 60L)
+                            val h = (totalMin % (24L * 60L)) / 60L
+                            val m = totalMin % 60L
+                            "${d}d ${h}h ${m}m"
+                        }
+                    }
+                    val subtitle = if (cd.type == CountdownType.DAILY_GOAL) {
+                        "Daily Goal · ${todayStudyMin}m / ${dailyGoalMin}m done"
+                    } else {
+                        val fmtDate = runCatching {
+                            LocalDate.parse(cd.targetDateIso).format(DateTimeFormatter.ofPattern("dd MMM yyyy"))
+                        }.getOrElse { cd.targetDateIso }
+                        "${cd.type.label} · $fmtDate"
+                    }
+
+                    Surface(
+                        color = c.sunk,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.5.dp, urgencyColor.copy(alpha = 0.7f)),
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(cd.title, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = c.textPrimary)
+                                    Text(subtitle, fontSize = 11.sp, color = c.textSecondary)
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = {
+                                            editingCountdown = cd
+                                            showCountdownDialog = true
+                                        },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(Icons.Default.Edit, contentDescription = "Edit Countdown", tint = c.textSecondary, modifier = Modifier.size(16.dp))
+                                    }
+                                    IconButton(
+                                        onClick = { viewModel.deleteCountdown(cd.id) },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(Icons.Default.Delete, contentDescription = "Delete Countdown", tint = BankerDanger, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                            Text(liveDisplay, fontWeight = FontWeight.ExtraBold, fontSize = 19.sp, color = urgencyColor)
+                            Text(
+                                cd.motivationalMessage(today = today, remainingDailyMinutes = remainingDailyMin),
+                                fontSize = 11.5.sp,
+                                color = c.textPrimary.copy(alpha = 0.9f)
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(6.dp))
+                Button(
+                    onClick = {
+                        val awm = AppWidgetManager.getInstance(context)
+                        val provider = ComponentName(context, CountdownWidgetProvider::class.java)
+                        if (awm.isRequestPinAppWidgetSupported) {
+                            awm.requestPinAppWidget(provider, null, null)
+                        } else {
+                            Toast.makeText(
+                                context,
+                                "Long-press your Home Screen -> Widgets -> Banker Countdown to add multiple widgets!",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = c.emerald),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Widgets, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Add Countdown Widget to Home Screen", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            if (showCountdownDialog) {
+                var cdTitle by remember(editingCountdown) { mutableStateOf(editingCountdown?.title ?: "") }
+                var cdType by remember(editingCountdown) { mutableStateOf(editingCountdown?.type ?: CountdownType.EXAM) }
+                var cdDate by remember(editingCountdown) {
+                    mutableStateOf(editingCountdown?.targetDateIso ?: LocalDate.now().plusDays(25).toString())
+                }
+                AlertDialog(
+                    onDismissRequest = { showCountdownDialog = false },
+                    title = { Text(if (editingCountdown == null) "New Countdown" else "Edit Countdown") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                CountdownType.entries.forEach { t ->
+                                    FilterChip(
+                                        selected = cdType == t,
+                                        onClick = { cdType = t },
+                                        label = {
+                                            Text(
+                                                when (t) {
+                                                    CountdownType.EXAM -> "Exam"
+                                                    CountdownType.SUBJECT -> "Subject"
+                                                    CountdownType.DAILY_GOAL -> "Daily Goal"
+                                                },
+                                                fontSize = 11.sp
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                            OutlinedTextField(
+                                value = cdTitle,
+                                onValueChange = { cdTitle = it },
+                                label = { Text("Title (e.g. OICL AO, UIIC, Quants)") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            if (cdType != CountdownType.DAILY_GOAL) {
+                                OutlinedTextField(
+                                    value = cdDate,
+                                    onValueChange = { cdDate = it },
+                                    label = { Text("Target Date (YYYY-MM-DD)") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    listOf(7L, 15L, 25L, 45L).forEach { d ->
+                                        AssistChip(
+                                            onClick = { cdDate = LocalDate.now().plusDays(d).toString() },
+                                            label = { Text("+${d}d", fontSize = 10.5.sp) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        Button(onClick = {
+                            val existing = editingCountdown
+                            if (existing == null) {
+                                viewModel.addCountdown(cdTitle, cdType, cdDate)
+                            } else {
+                                viewModel.updateCountdown(existing.id, cdTitle, cdType, cdDate)
+                            }
+                            showCountdownDialog = false
+                        }) { Text("Save") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showCountdownDialog = false }) { Text("Cancel") }
+                    }
+                )
             }
         }
 
@@ -2373,9 +2739,16 @@ private fun AiMoodMockProfileScreen(state: BankerUiState, viewModel: BankerViewM
                                                 Text("Correct Answer: ${rq.expectedTextAnswer}", fontSize = 12.sp, color = BankerEmerald, fontWeight = FontWeight.Bold)
                                             }
                                             Surface(color = c.surfaceElevated, shape = RoundedCornerShape(8.dp)) {
-                                                Column(Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                Column(Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                                     Text("AI Analysis", fontWeight = FontWeight.Bold, fontSize = 11.sp, color = c.accent)
                                                     Text(rq.explanation, fontSize = 11.5.sp, lineHeight = 16.sp, color = c.textSecondary)
+                                                    if (session.sourceFileUriString.isNotBlank()) {
+                                                        PostSubmitSolutionImageCard(
+                                                            sourceFileUriString = session.sourceFileUriString,
+                                                            solutionPageNumber = rq.solutionPageNumber,
+                                                            fallbackQuestionPageNumber = rq.sourcePageNumber
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
