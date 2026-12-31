@@ -86,7 +86,7 @@ enum class QuizDifficulty(val label: String) {
 }
 
 enum class QuizQuestionType(val label: String) {
-    MCQ("MCQ (4 Options)"),
+    MCQ("MCQ (5 Options)"),
     TRUE_FALSE("True / False"),
     FILL_BLANK("Fill in Blanks"),
     ONE_WORD("One-Word Answer")
@@ -150,7 +150,10 @@ data class McqQuestion(
     val formula: String = "",
     val stepByStep: String = "",
     val questionType: QuizQuestionType = QuizQuestionType.MCQ,
-    val expectedTextAnswer: String = ""
+    val expectedTextAnswer: String = "",
+    val passage: String = "",
+    val sourcePageNumber: Int = 0,
+    val hasVisualChart: Boolean = false
 )
 
 data class McqAttemptRecord(
@@ -244,7 +247,8 @@ data class SavedAiQuizRecord(
     val attemptHistory: List<QuizAttemptSummary> = emptyList(),
     val lastAttempts: Map<String, McqAttemptRecord> = emptyMap(),
     val strengths: List<String> = emptyList(),
-    val areasToImprove: List<String> = emptyList()
+    val areasToImprove: List<String> = emptyList(),
+    val latestDurationSeconds: Long = 0L
 )
 
 data class StudyMaterialSession(
@@ -267,7 +271,8 @@ data class StudyMaterialSession(
     val sourceNotesSnapshot: String = "",
     val strengths: List<String> = emptyList(),
     val areasToImprove: List<String> = emptyList(),
-    val isLoadingInsights: Boolean = false
+    val isLoadingInsights: Boolean = false,
+    val sourceFileUriString: String = ""
 )
 
 data class UserProfile(
