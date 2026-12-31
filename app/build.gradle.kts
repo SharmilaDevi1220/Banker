@@ -4,8 +4,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val appVersionName: String = (project.findProperty("versionName") as String?) ?: "3.3"
-val appVersionCode: Int = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 3030
+val appVersionName: String = (project.findProperty("versionName") as String?) ?: "3.4"
+val appVersionCode: Int = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 3040
 
 android {
     namespace = "com.sharmila.banker"
