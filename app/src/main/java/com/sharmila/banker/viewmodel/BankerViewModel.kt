@@ -15,6 +15,7 @@ import com.sharmila.banker.data.PersistedBankerData
 import com.sharmila.banker.model.*
 import com.sharmila.banker.notifications.MotivationAlarmReceiver
 import com.sharmila.banker.service.AlarmSoundHelper
+import com.sharmila.banker.widget.CountdownWidgetProvider
 import com.sharmila.banker.update.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -79,7 +80,8 @@ data class BankerUiState(
     val syllabusUnits: List<SyllabusUnitItem> = BankerSeedDefaults.defaultSyllabusUnits(),
     val activeSyllabusTarget: ActiveSyllabusTarget? = null,
     val isGeneratingMore: Boolean = false,
-    val moreGenProgress: Int = 0
+    val moreGenProgress: Int = 0,
+    val countdowns: List<CountdownItem> = BankerSeedDefaults.defaultCountdowns()
 ) {
     fun todayIso(): String = LocalDate.now().toString()
 
@@ -301,7 +303,8 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
                 flashcards = saved.flashcards,
                 savedAiQuizzes = saved.savedAiQuizzes,
                 customTimers = saved.customTimers,
-                syllabusUnits = saved.syllabusUnits
+                syllabusUnits = saved.syllabusUnits,
+                countdowns = saved.countdowns
             )
         )
         uiState = _uiState.asStateFlow()
@@ -324,10 +327,12 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
             flashcards = state.flashcards,
             savedAiQuizzes = state.savedAiQuizzes,
             customTimers = state.customTimers,
-            syllabusUnits = state.syllabusUnits
+            syllabusUnits = state.syllabusUnits,
+            countdowns = state.countdowns
         )
         viewModelScope.launch(Dispatchers.IO) {
             storage.save(snapshot)
+            CountdownWidgetProvider.refreshAllWidgets(getApplication())
         }
     }
 
@@ -2073,5 +2078,50 @@ class BankerViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
         }
+    }
+
+    // =========================================================
+    // v3.4: Offline Exam / Subject / Daily Goal Countdowns CRUD
+    // =========================================================
+    fun addCountdown(title: String, type: CountdownType, targetDateIso: String, subjectName: String = "") {
+        val cleanTitle = title.trim().ifBlank { if (type == CountdownType.DAILY_GOAL) "Daily Study Target" else return }
+        val safeDate = if (type == CountdownType.DAILY_GOAL) {
+            LocalDate.now().toString()
+        } else {
+            runCatching { LocalDate.parse(targetDateIso.trim()).toString() }.getOrElse { LocalDate.now().plusDays(25).toString() }
+        }
+        val newItem = CountdownItem(
+            title = cleanTitle,
+            type = type,
+            targetDateIso = safeDate,
+            subjectName = subjectName.trim()
+        )
+        _uiState.update { it.copy(countdowns = listOf(newItem) + it.countdowns) }
+        persist(_uiState.value)
+    }
+
+    fun updateCountdown(id: String, title: String, type: CountdownType, targetDateIso: String, subjectName: String = "") {
+        val cleanTitle = title.trim().ifBlank { return }
+        val safeDate = if (type == CountdownType.DAILY_GOAL) {
+            LocalDate.now().toString()
+        } else {
+            runCatching { LocalDate.parse(targetDateIso.trim()).toString() }.getOrElse { LocalDate.now().plusDays(25).toString() }
+        }
+        _uiState.update { st ->
+            st.copy(
+                countdowns = st.countdowns.map { item ->
+                    if (item.id == id) item.copy(title = cleanTitle, type = type, targetDateIso = safeDate, subjectName = subjectName.trim())
+                    else item
+                }
+            )
+        }
+        persist(_uiState.value)
+    }
+
+    fun deleteCountdown(id: String) {
+        _uiState.update { st ->
+            st.copy(countdowns = st.countdowns.filterNot { it.id == id })
+        }
+        persist(_uiState.value)
     }
 }
