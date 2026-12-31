@@ -38,7 +38,8 @@ class BankerStorage(context: Context) {
                     formula = item.question.formula ?: "",
                     stepByStep = item.question.stepByStep ?: "",
                     questionType = item.question.questionType ?: QuizQuestionType.MCQ,
-                    expectedTextAnswer = item.question.expectedTextAnswer ?: ""
+                    expectedTextAnswer = item.question.expectedTextAnswer ?: "",
+                    passage = item.question.passage ?: ""
                 ),
                 bucket = item.bucket ?: RevisionBucket.DAY_2,
                 addedDateIso = item.addedDateIso ?: LocalDate.now().toString(),
