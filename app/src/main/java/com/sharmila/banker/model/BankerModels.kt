@@ -153,7 +153,8 @@ data class McqQuestion(
     val expectedTextAnswer: String = "",
     val passage: String = "",
     val sourcePageNumber: Int = 0,
-    val hasVisualChart: Boolean = false
+    val hasVisualChart: Boolean = false,
+    val solutionPageNumber: Int = 0
 )
 
 data class McqAttemptRecord(
@@ -340,6 +341,67 @@ data class ActiveSyllabusTarget(
     val subject: Subject
 )
 
+
+enum class CountdownType(val label: String) {
+    EXAM("Exam Countdown"),
+    SUBJECT("Subject Countdown"),
+    DAILY_GOAL("Daily Goal Countdown")
+}
+
+enum class CountdownUrgency {
+    GREEN,
+    YELLOW,
+    RED
+}
+
+data class CountdownItem(
+    val id: String = UUID.randomUUID().toString(),
+    val title: String,
+    val type: CountdownType = CountdownType.EXAM,
+    val targetDateIso: String = LocalDate.now().plusDays(25).toString(),
+    val subjectName: String = ""
+) {
+    fun daysRemaining(today: LocalDate = LocalDate.now()): Long {
+        if (type == CountdownType.DAILY_GOAL) return 0L
+        val target = runCatching { LocalDate.parse(targetDateIso) }.getOrElse { today.plusDays(25) }
+        return ChronoUnit.DAYS.between(today, target).coerceAtLeast(0L)
+    }
+
+    fun urgency(today: LocalDate = LocalDate.now(), remainingDailyMinutes: Long = 0L): CountdownUrgency {
+        if (type == CountdownType.DAILY_GOAL) {
+            return when {
+                remainingDailyMinutes <= 0L -> CountdownUrgency.GREEN
+                remainingDailyMinutes <= 60L -> CountdownUrgency.YELLOW
+                else -> CountdownUrgency.RED
+            }
+        }
+        val d = daysRemaining(today)
+        return when {
+            d < 7L -> CountdownUrgency.RED
+            d <= 15L -> CountdownUrgency.YELLOW
+            else -> CountdownUrgency.GREEN
+        }
+    }
+
+    fun motivationalMessage(today: LocalDate = LocalDate.now(), remainingDailyMinutes: Long = 0L): String {
+        if (type == CountdownType.DAILY_GOAL) {
+            return when {
+                remainingDailyMinutes <= 0L -> "Daily target crushed! Great consistency."
+                remainingDailyMinutes <= 45L -> "Almost there! Finish your last stretch."
+                else -> "Stay focused — complete your daily study target."
+            }
+        }
+        val d = daysRemaining(today)
+        return when {
+            d == 0L -> "Exam day is here! Stay calm and give your best."
+            d == 1L -> "Only 1 day left. Light revision & confidence!"
+            d < 7L -> "Only $d days left. Keep going!"
+            d <= 15L -> "$d days left. Time for full mocks & revision!"
+            else -> "$d days left. Build daily momentum!"
+        }
+    }
+}
+
 object BankerSeedDefaults {
     fun defaultCustomTimers(): List<CustomTimerPreset> = listOf(
         CustomTimerPreset(id = "preset_session_30", label = "1 session", durationSeconds = 30 * 60L),
@@ -448,5 +510,26 @@ object BankerSeedDefaults {
             )
         )
     )
-}
 
+    fun defaultCountdowns(): List<CountdownItem> = listOf(
+        CountdownItem(
+            id = "cd_oicl_ao",
+            title = "OICL AO",
+            type = CountdownType.EXAM,
+            targetDateIso = LocalDate.now().plusDays(25).toString()
+        ),
+        CountdownItem(
+            id = "cd_quants_syllabus",
+            title = "Quants Syllabus",
+            type = CountdownType.SUBJECT,
+            targetDateIso = LocalDate.now().plusDays(10).toString(),
+            subjectName = "Quantitative Aptitude"
+        ),
+        CountdownItem(
+            id = "cd_daily_goal",
+            title = "Daily Study Target",
+            type = CountdownType.DAILY_GOAL,
+            targetDateIso = LocalDate.now().toString()
+        )
+    )
+}
