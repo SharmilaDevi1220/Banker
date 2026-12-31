@@ -59,7 +59,13 @@ class FloatingTimerService : Service() {
             if (isRunning) {
                 elapsedSeconds++
                 if (isCountdown) {
-                    if (currentSeconds > 0) currentSeconds-- else isRunning = false
+                    if (currentSeconds > 0) {
+                        currentSeconds--
+                        if (currentSeconds == 0L) {
+                            isRunning = false
+                            AlarmSoundHelper.startAlarm(this@FloatingTimerService)
+                        }
+                    } else isRunning = false
                 } else {
                     currentSeconds++
                 }
@@ -297,6 +303,7 @@ class FloatingTimerService : Service() {
     }
 
     override fun onDestroy() {
+        AlarmSoundHelper.stopAlarm()
         handler.removeCallbacks(tickRunnable)
         overlayView?.let { windowManager.removeView(it) }
         overlayView = null
