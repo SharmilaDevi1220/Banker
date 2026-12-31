@@ -582,6 +582,7 @@ MANDATORY RULES:
    - Whenever a question belongs to a Reasoning Puzzle, Seating Arrangement, Floor/Box Puzzle, Blood Relation set, Coding-Decoding set, Syllogism/Inequality set, Quantitative Data Interpretation (DI table/bar/pie/line chart/caselet), or English Reading Comprehension / Cloze Test, you MUST put the COMPLETE, UNABRIDGED English directions, ALL clues, ALL statements, and ALL data/table values into the "passage" field of EVERY sub-question in that set!
    - NEVER summarize, shorten, or omit any clue or number — the student must be able to solve every sub-question directly from the "passage" field without opening the PDF!
    - For DI charts/graphs/diagrams in a PDF, format the exact data values in "passage" AND set "sourcePageNumber" to the exact 1-based PDF page number and "hasVisualChart": true.
+   - SOLUTION PAGE IMAGE (PDFs): If the PDF contains an answer key, worked solution, seating table, or DI calculation on a specific page, set "solutionPageNumber" to that exact 1-based PDF page number (otherwise 0). This solution image will ONLY be shown AFTER the student submits the quiz!
 4. 5 OPTIONS (A–E): For MCQ type, ALWAYS output EXACTLY 5 options (A, B, C, D, E) matching Indian Bank Exam / Guidely format (use "None of these" or "Cannot be determined" if the PDF has 5th option like that).
 5. Generate EVERY question exclusively from the attached file/notes and NEVER repeat the same question in a loop.
                     """.trimIndent()
@@ -600,6 +601,7 @@ Return ONLY valid JSON matching this exact schema (summary MUST be a single stri
       "passage": "COMPLETE unabridged English directions, puzzle clues, seating conditions, DI table/data, or RC passage required to solve this question (leave empty string ONLY if standalone question with no shared data; NEVER include Hindi)",
       "sourcePageNumber": 0,
       "hasVisualChart": false,
+      "solutionPageNumber": 0,
       "question": "The specific sub-question text in English ONLY",
       "options": ["Option A", "Option B", "Option C", "Option D", "Option E"],
       "correctIndex": 0,
@@ -894,7 +896,8 @@ $combinedContext
                         expectedTextAnswer = expected.ifBlank { safeOpts.getOrElse(qObj.optInt("correctIndex", 0)) { "" } },
                         passage = qObj.optString("passage", "").trim(),
                         sourcePageNumber = qObj.optInt("sourcePageNumber", 0).coerceAtLeast(0),
-                        hasVisualChart = qObj.optBoolean("hasVisualChart", false)
+                        hasVisualChart = qObj.optBoolean("hasVisualChart", false),
+                        solutionPageNumber = qObj.optInt("solutionPageNumber", 0).coerceAtLeast(0)
                     )
                 )
             }
