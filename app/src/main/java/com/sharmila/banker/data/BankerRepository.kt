@@ -576,12 +576,369 @@ object BankerRepository {
      * Bug #3 Fix: Picks 5 daily questions for a subject, strictly excluding any question IDs
      * the user already answered on PREVIOUS days (keeping today's answered ones intact so today's quiz stays stable).
      */
+
+    // 2026 SBI PO / IBPS PO / SBI Clerk / IBPS RRB Memory-Based & Exam-Level 5-Option Questions
+    private val extra2026ExamBank: Map<Subject, List<McqQuestion>> = mapOf(
+        Subject.CURRENT_AFFAIRS to listOf(
+            McqQuestion(
+                id = "ca26_1", subject = Subject.CURRENT_AFFAIRS,
+                question = "In September 2026, RBI approved LIC to acquire up to 9.99% stake in which private sector bank? (IBPS PO Mains 2026)",
+                options = listOf("HDFC Bank", "ICICI Bank", "Axis Bank", "Kotak Mahindra Bank", "IndusInd Bank"),
+                correctIndex = 1,
+                explanation = "In September 2026, RBI granted approval to LIC to raise its stake up to 9.99% in ICICI Bank.",
+                topicTag = "IBPS PO Mains 2026"
+            ),
+            McqQuestion(
+                id = "ca26_2", subject = Subject.CURRENT_AFFAIRS,
+                question = "Which Indian bank launched the customised 'LUXURA Metal' and 'Parakram' credit cards for Indian Army personnel? (IBPS PO Mains 2026)",
+                options = listOf("State Bank of India", "Bank of Baroda", "Punjab National Bank", "Canara Bank", "Union Bank of India"),
+                correctIndex = 2,
+                explanation = "Punjab National Bank (PNB) launched customised LUXURA Metal and Parakram credit cards for Indian Army personnel.",
+                topicTag = "IBPS PO Mains 2026"
+            ),
+            McqQuestion(
+                id = "ca26_3", subject = Subject.CURRENT_AFFAIRS,
+                question = "In August 2026, India's UPI payment system was integrated with which Central Asian country? (IBPS PO Mains 2026)",
+                options = listOf("Kazakhstan", "Uzbekistan", "Kyrgyzstan", "Tajikistan", "Turkmenistan"),
+                correctIndex = 1,
+                explanation = "UPI was integrated with Uzbekistan in August 2026 to expand cross-border digital payments.",
+                topicTag = "IBPS PO Mains 2026"
+            ),
+            McqQuestion(
+                id = "ca26_4", subject = Subject.CURRENT_AFFAIRS,
+                question = "Which city has been selected to host the 2030 Commonwealth Games? (SBI PO Mains 2026)",
+                options = listOf("New Delhi", "Mumbai", "Bengaluru", "Ahmedabad", "Hyderabad"),
+                correctIndex = 3,
+                explanation = "Ahmedabad, Gujarat is set to host the 2030 Commonwealth Games.",
+                topicTag = "SBI PO Mains 2026"
+            ),
+            McqQuestion(
+                id = "ca26_5", subject = Subject.CURRENT_AFFAIRS,
+                question = "Which historic site became India's 45th UNESCO World Heritage Site? (SBI PO Mains 2026)",
+                options = listOf("Sarnath", "Lothal", "Hampi", "Dholavira", "Nalanda"),
+                correctIndex = 0,
+                explanation = "Sarnath became India's 45th UNESCO World Heritage Site.",
+                topicTag = "SBI PO Mains 2026"
+            ),
+            McqQuestion(
+                id = "ca26_6", subject = Subject.CURRENT_AFFAIRS,
+                question = "Who won the gold medal for India at the Archery World Cup Final 2026? (IBPS PO Mains 2026)",
+                options = listOf("Atanu Das", "Tarundeep Rai", "Dhiraj Bommadevara", "Pravin Jadhav", "Abhishek Verma"),
+                correctIndex = 2,
+                explanation = "Indian archer Dhiraj Bommadevara clinched gold at the Archery World Cup Final 2026.",
+                topicTag = "IBPS PO Mains 2026"
+            ),
+            McqQuestion(
+                id = "ca26_7", subject = Subject.CURRENT_AFFAIRS,
+                question = "Who is serving as the MD & CEO of Life Insurance Corporation of India (LIC)? (SBI PO Mains 2026)",
+                options = listOf("Siddhartha Mohanty", "R. Doraiswamy", "M. R. Kumar", "Tablesh Pandey", "Sat Pal Bhanoo"),
+                correctIndex = 1,
+                explanation = "R. Doraiswamy is the MD & CEO of LIC.",
+                topicTag = "SBI PO Mains 2026"
+            ),
+            McqQuestion(
+                id = "ca26_8", subject = Subject.CURRENT_AFFAIRS,
+                question = "TRISHNA is a joint thermal infrared Earth-observation satellite mission between ISRO and which space agency? (IBPS PO Mains 2026)",
+                options = listOf("NASA (USA)", "JAXA (Japan)", "CNES (France)", "ESA (Europe)", "Roscosmos (Russia)"),
+                correctIndex = 2,
+                explanation = "TRISHNA is a collaborative satellite mission between ISRO and France's CNES.",
+                topicTag = "IBPS PO Mains 2026"
+            ),
+            McqQuestion(
+                id = "ca26_9", subject = Subject.CURRENT_AFFAIRS,
+                question = "BHASHINI signed an MoU with which public sector bank to expand multilingual AI banking services? (SBI PO Mains 2026)",
+                options = listOf("SBI", "Bank of India", "Punjab National Bank", "Indian Bank", "UCO Bank"),
+                correctIndex = 2,
+                explanation = "BHASHINI signed an MoU with Punjab National Bank (PNB).",
+                topicTag = "SBI PO Mains 2026"
+            ),
+            McqQuestion(
+                id = "ca26_10", subject = Subject.CURRENT_AFFAIRS,
+                question = "Which Indian bank signed an MoU with Japan's Mizuho Bank for M&A cooperation? (SBI PO Mains 2026)",
+                options = listOf("Bank of Baroda", "Canara Bank", "Axis Bank", "SBI", "IDBI Bank"),
+                correctIndex = 0,
+                explanation = "Bank of Baroda partnered with Mizuho Bank of Japan for M&A advisory cooperation.",
+                topicTag = "SBI PO Mains 2026"
+            ),
+            McqQuestion(
+                id = "ca26_11", subject = Subject.CURRENT_AFFAIRS,
+                question = "Which organisation launched the E-FAST India (Electric Freight Accelerator for Sustainable Transport) initiative? (IBPS PO Mains 2026)",
+                options = listOf("RBI", "NITI Aayog", "NHAI", "SEBI", "NABARD"),
+                correctIndex = 1,
+                explanation = "E-FAST India was launched by NITI Aayog to accelerate zero-emission freight transport.",
+                topicTag = "IBPS PO Mains 2026"
+            ),
+            McqQuestion(
+                id = "ca26_12", subject = Subject.CURRENT_AFFAIRS,
+                question = "Where is the Alluri Sitarama Raju International Airport located? (IBPS PO Mains 2026)",
+                options = listOf("Kochi, Kerala", "Bhogapuram, Andhra Pradesh", "Coimbatore, Tamil Nadu", "Hubballi, Karnataka", "Bhubaneswar, Odisha"),
+                correctIndex = 1,
+                explanation = "Alluri Sitarama Raju International Airport is located at Bhogapuram, Andhra Pradesh.",
+                topicTag = "IBPS PO Mains 2026"
+            )
+        ),
+        Subject.STATIC_GK to listOf(
+            McqQuestion(
+                id = "sgk26_1", subject = Subject.STATIC_GK,
+                question = "How many characters/digits are there in an RTGS Unique Transaction Reference (UTR) number? (SBI PO Mains 2026)",
+                options = listOf("16", "18", "20", "22", "24"),
+                correctIndex = 3,
+                explanation = "An RTGS UTR number is 22 characters long, whereas an NEFT UTR number is 16 characters long.",
+                topicTag = "SBI PO Mains 2026"
+            ),
+            McqQuestion(
+                id = "sgk26_2", subject = Subject.STATIC_GK,
+                question = "How many digits are there in Bhu-Aadhaar / Unique Land Parcel Identification Number (ULPIN)? (IBPS PO Mains 2026)",
+                options = listOf("10 digits", "12 digits", "14 digits", "16 digits", "18 digits"),
+                correctIndex = 2,
+                explanation = "ULPIN (Bhu-Aadhaar) is a 14-digit alpha-numeric unique ID for every land parcel in India.",
+                topicTag = "IBPS PO Mains 2026"
+            ),
+            McqQuestion(
+                id = "sgk26_3", subject = Subject.STATIC_GK,
+                question = "Which public sector bank does NOT sponsor any Regional Rural Bank (RRB)? (IBPS PO Mains 2026)",
+                options = listOf("State Bank of India", "Punjab National Bank", "Central Bank of India", "Canara Bank", "Bank of Baroda"),
+                correctIndex = 2,
+                explanation = "Central Bank of India does not sponsor any Regional Rural Bank.",
+                topicTag = "IBPS PO Mains 2026"
+            ),
+            McqQuestion(
+                id = "sgk26_4", subject = Subject.STATIC_GK,
+                question = "What is the Priority Sector Lending (PSL) target for Urban Cooperative Banks (UCBs)? (IBPS PO Mains 2026)",
+                options = listOf("40%", "50%", "60%", "75%", "45%"),
+                correctIndex = 2,
+                explanation = "The Priority Sector Lending target for Urban Cooperative Banks is 60% of ANBC.",
+                topicTag = "IBPS PO Mains 2026"
+            ),
+            McqQuestion(
+                id = "sgk26_5", subject = Subject.STATIC_GK,
+                question = "The Liquidity Coverage Ratio (LCR) was introduced under which Basel framework? (SBI PO Mains 2026)",
+                options = listOf("Basel I", "Basel II", "Basel III", "Basel IV", "Dodd-Frank"),
+                correctIndex = 2,
+                explanation = "LCR (requiring banks to hold High-Quality Liquid Assets for a 30-day stress scenario) was introduced under Basel III.",
+                topicTag = "SBI PO Mains 2026"
+            ),
+            McqQuestion(
+                id = "sgk26_6", subject = Subject.STATIC_GK,
+                question = "In which year was the Imperial Bank of India nationalised and converted into the State Bank of India? (SBI PO Mains 2026)",
+                options = listOf("1949", "1952", "1955", "1969", "1935"),
+                correctIndex = 2,
+                explanation = "The Imperial Bank of India was converted into the State Bank of India on 1 July 1955.",
+                topicTag = "SBI PO Mains 2026"
+            ),
+            McqQuestion(
+                id = "sgk26_7", subject = Subject.STATIC_GK,
+                question = "Where is the headquarters of the Insurance Information Bureau of India (IIB) located? (SBI PO Mains 2026)",
+                options = listOf("Mumbai", "New Delhi", "Hyderabad", "Chennai", "Kolkata"),
+                correctIndex = 2,
+                explanation = "The Insurance Information Bureau of India (IIB), established by IRDAI, is headquartered in Hyderabad, Telangana.",
+                topicTag = "SBI PO Mains 2026"
+            ),
+            McqQuestion(
+                id = "sgk26_8", subject = Subject.STATIC_GK,
+                question = "Which institution owns and operates both the NDS-OM platform and the Unified Lending Interface (ULI)? (IBPS PO Mains 2026)",
+                options = listOf("NPCI", "SEBI", "Reserve Bank of India", "NABARD", "SIDBI"),
+                correctIndex = 2,
+                explanation = "Both NDS-OM (Negotiated Dealing System - Order Matching) and ULI are owned by the Reserve Bank of India (RBI).",
+                topicTag = "IBPS PO Mains 2026"
+            ),
+            McqQuestion(
+                id = "sgk26_9", subject = Subject.STATIC_GK,
+                question = "Which is the largest Ramsar Wetland Site in India by area? (SBI PO Mains 2026)",
+                options = listOf("Chilika Lake", "Vembanad-Kol Wetland", "Sundarban Wetland", "Keoladeo National Park", "Wular Lake"),
+                correctIndex = 2,
+                explanation = "Sundarban Wetland in West Bengal is India's largest Ramsar site by area.",
+                topicTag = "SBI PO Mains 2026"
+            ),
+            McqQuestion(
+                id = "sgk26_10", subject = Subject.STATIC_GK,
+                question = "Which security force has been designated as the Primary Security Organisation for Indian seaports? (IBPS PO Mains 2026)",
+                options = listOf("BSF", "CRPF", "CISF", "ITBP", "Indian Coast Guard"),
+                correctIndex = 2,
+                explanation = "Central Industrial Security Force (CISF) provides security at major Indian seaports.",
+                topicTag = "IBPS PO Mains 2026"
+            )
+        ),
+        Subject.QUANT to listOf(
+            McqQuestion(
+                id = "q26_1", subject = Subject.QUANT,
+                question = "Find the difference between the 2nd year Compound Interest and 1st year Compound Interest on ₹7,000 at 20% per annum compounded annually. (SBI Clerk 2026)",
+                options = listOf("₹240", "₹260", "₹280", "₹300", "₹320"),
+                correctIndex = 2,
+                explanation = "CI1 = 20% of 7000 = ₹1,400. CI2 = 1400 + 20% of 1400 = ₹1,680. Difference = 1680 - 1400 = ₹280.",
+                topicTag = "SBI Clerk 2026 · CI"
+            ),
+            McqQuestion(
+                id = "q26_2", subject = Subject.QUANT,
+                question = "Car A covers 126 km in 2 hours. The ratio of the speed of Car A to Car B is 7 : 6. Find the time taken by Car B to cover 135 km. (SBI Clerk 2026)",
+                options = listOf("2 hours", "2.25 hours", "2.5 hours", "3 hours", "1.8 hours"),
+                correctIndex = 2,
+                explanation = "Speed A = 126/2 = 63 km/h. Speed B = 63 × (6/7) = 54 km/h. Time B = 135 / 54 = 2.5 hours.",
+                topicTag = "SBI Clerk 2026 · TSD"
+            ),
+            McqQuestion(
+                id = "q26_3", subject = Subject.QUANT,
+                question = "The average height of 15 people is 180 cm. Three people (A, B, C) leave, reducing the average of the remaining 12 by 5 cm. If A = 170 cm and B = 195 cm, find C's height. (SBI Clerk 2026)",
+                options = listOf("215 cm", "225 cm", "235 cm", "240 cm", "210 cm"),
+                correctIndex = 2,
+                explanation = "Total left = 3×180 + 12×5 = 540 + 60 = 600 cm. C = 600 - (170 + 195) = 235 cm.",
+                topicTag = "SBI Clerk 2026 · Averages"
+            ),
+            McqQuestion(
+                id = "q26_4", subject = Subject.QUANT,
+                question = "A mixture of 75 litres contains milk and water such that milk is 45 litres more than water. Find the initial quantity of milk. (SBI Clerk 2026)",
+                options = listOf("45 L", "50 L", "55 L", "60 L", "65 L"),
+                correctIndex = 3,
+                explanation = "M + W = 75 and M - W = 45 => 2M = 120 => Milk = 60 litres, Water = 15 litres.",
+                topicTag = "SBI Clerk 2026 · Mixture"
+            ),
+            McqQuestion(
+                id = "q26_5", subject = Subject.QUANT,
+                question = "4 Men and 3 Women finish a task in 12 days. If 1 Man is twice as efficient as 1 Woman, in how many days can 2 Women finish the same task? (SBI Clerk 2026)",
+                options = listOf("54 days", "60 days", "66 days", "72 days", "48 days"),
+                correctIndex = 2,
+                explanation = "4M + 3W = 8W + 3W = 11W. Total work = 11 × 12 = 132 woman-days. Time for 2W = 132 / 2 = 66 days.",
+                topicTag = "SBI Clerk 2026 · Time & Work"
+            ),
+            McqQuestion(
+                id = "q26_6", subject = Subject.QUANT,
+                question = "The ratio of downstream speed to upstream speed of a boat is 5 : 3. If the speed of the stream is 4 km/h, find the downstream speed. (SBI Clerk 2026)",
+                options = listOf("16 km/h", "18 km/h", "20 km/h", "24 km/h", "22 km/h"),
+                correctIndex = 2,
+                explanation = "Stream = (5k - 3k)/2 = k = 4 km/h. Downstream speed = 5k = 5 × 4 = 20 km/h.",
+                topicTag = "SBI Clerk 2026 · Boats"
+            ),
+            McqQuestion(
+                id = "q26_7", subject = Subject.QUANT,
+                question = "Two successive discounts of 20% and 25% are equivalent to a single discount of what percent? (SBI Clerk 2026)",
+                options = listOf("35%", "40%", "42%", "45%", "38%"),
+                correctIndex = 1,
+                explanation = "Equivalent discount = 20 + 25 - (20×25)/100 = 45 - 5 = 40%.",
+                topicTag = "SBI Clerk 2026 · Discount"
+            ),
+            McqQuestion(
+                id = "q26_8", subject = Subject.QUANT,
+                question = "The perimeter of a rectangle of length 18 cm and breadth 10 cm is equal to the perimeter of a square. Find the area of the square. (SBI Clerk 2026)",
+                options = listOf("144 cm²", "169 cm²", "196 cm²", "225 cm²", "256 cm²"),
+                correctIndex = 2,
+                explanation = "Perimeter = 2(18+10) = 56 cm. Square side = 56/4 = 14 cm. Area = 14² = 196 cm².",
+                topicTag = "SBI Clerk 2026 · Mensuration"
+            )
+        ),
+        Subject.REASONING to listOf(
+            McqQuestion(
+                id = "r26_1", subject = Subject.REASONING,
+                passage = "Study the following information carefully and answer the question:\nEight persons — I, J, K, L, M, N, O and P live in two different flats (Flat A1 and Flat A2) of a 4-storey building (Floor 1 bottom, Floor 4 top). Flat A1 is west of Flat A2.\n• J lives on an odd numbered floor.\n• M lives three floors above J, where both live in different flats.\n• Only two floors are between L and O, who lives on the same floor as M.\n• N lives immediately above L but to the southeast of P.\n• I doesn't live in Flat A2. O lives to the north of K.",
+                question = "If P is related to N and I is related to J in a certain way, then who among the following is related to K? (IBPS RRB Clerk 2026)",
+                options = listOf("O", "L", "M", "P", "None of these"),
+                correctIndex = 2,
+                explanation = "Arrangement: Floor 4: M(A1), O(A2); Floor 3: P(A1), K(A2); Floor 2: I(A1), N(A2); Floor 1: L(A1), J(A2). Each pair is diagonally/adjacent; K is related to M.",
+                topicTag = "IBPS RRB 2026 · Floor-Flat Puzzle"
+            ),
+            McqQuestion(
+                id = "r26_2", subject = Subject.REASONING,
+                passage = "Statements:\nOnly a few Bones are Plum.\nSome Plum are Beige.\nOnly Beige is Mauve.\n\nConclusions:\nI. Some Plum are Mauve.\nII. All Beige are Bone.",
+                question = "Which of the given conclusions logically follows from the statements? (IBPS RRB Clerk 2026)",
+                options = listOf("Only conclusion I follows", "Only conclusion II follows", "Either conclusion I or II follows", "Neither conclusion I nor II follows", "Both conclusions I and II follow"),
+                correctIndex = 3,
+                explanation = "'Only Beige is Mauve' means Mauve can only belong to Beige (cannot overlap Plum). Also no definite 'All Beige are Bone' relation exists. Neither I nor II follows.",
+                topicTag = "IBPS RRB 2026 · Syllogism"
+            ),
+            McqQuestion(
+                id = "r26_3", subject = Subject.REASONING,
+                passage = "Statements:\nOnly a few Rusts are Olive.\nSome Rust are Fuchsia.\nOnly Fuchsia is Hunter.\n\nConclusions:\nI. No Hunter is Olive.\nII. Some Fuchsia being Olive is a possibility.",
+                question = "Which of the given conclusions logically follows? (IBPS RRB Clerk 2026)",
+                options = listOf("Only conclusion I follows", "Only conclusion II follows", "Either I or II follows", "Neither I nor II follows", "Both conclusions I and II follow"),
+                correctIndex = 4,
+                explanation = "'Only Fuchsia is Hunter' restricts Hunter exclusively to Fuchsia, so No Hunter is Olive (I follows). Since there is no negative restriction between Fuchsia and Olive, possibility II also follows.",
+                topicTag = "IBPS RRB 2026 · Syllogism"
+            ),
+            McqQuestion(
+                id = "r26_4", subject = Subject.REASONING,
+                passage = "Study the following 3-digit numbers carefully:\n547   738   474   694   836",
+                question = "Which of the following numbers yields the second-highest value if all digits within each number are added? (IBPS RRB Clerk 2026)",
+                options = listOf("474", "738", "694", "836", "547"),
+                correctIndex = 1,
+                explanation = "Digit sums: 547→16, 738→18, 474→15, 694→19, 836→17. Highest is 694 (19), second-highest is 738 (18).",
+                topicTag = "IBPS RRB 2026 · Number Series"
+            ),
+            McqQuestion(
+                id = "r26_5", subject = Subject.REASONING,
+                passage = "In a certain code language:\n'Satellite based launching system' = 'hue mur uie cqd'\n'Digital system innovated life' = 'vew juf mvr asd'\n'Recent the hacking satellite' = 'ggl juf brf cqd'\n'Innovated material launching panel' = 'zgr asd nue kvy'",
+                question = "What is the code for 'digital panel' in the given code language? (Bank PO 2026)",
+                options = listOf("asd zgr", "vew kvy", "juf zgr", "zgr vew", "Cannot be determined"),
+                correctIndex = 4,
+                explanation = "'digital' = vew, while 'material/panel' share 'zgr/kvy' unambiguously unseparated, so 'digital panel' cannot be uniquely determined.",
+                topicTag = "Bank PO 2026 · Coding-Decoding"
+            ),
+            McqQuestion(
+                id = "r26_6", subject = Subject.REASONING,
+                passage = "Statement: B < Y ≤ L; Q > M ≥ L < V; P ≥ V; A ≤ K < R\nConclusions:\nI. Q > B\nII. P > L\nIII. Y ≥ R",
+                question = "Which of the conclusions is definitely true? (SBI PO 2026)",
+                options = listOf("Only I is true", "Only II is true", "Both I and II are true", "Either I or III is true", "All I, II and III are true"),
+                correctIndex = 2,
+                explanation = "From Q > M ≥ L ≥ Y > B we get Q > B (True). From P ≥ V > L we get P > L (True). No link between Y and R (False).",
+                topicTag = "SBI PO 2026 · Inequality"
+            )
+        ),
+        Subject.ENGLISH to listOf(
+            McqQuestion(
+                id = "e26_1", subject = Subject.ENGLISH,
+                question = "Spot the grammatical error: 'Scarcely had the RBI Governor announced the repo rate decision (A) / than the banking stocks surged (B) / sharply across major indices (C) / in Mumbai. (D) / No error (E)' (SBI PO 2026)",
+                options = listOf("Part (A)", "Part (B)", "Part (C)", "Part (D)", "No error (E)"),
+                correctIndex = 1,
+                explanation = "'Scarcely / Hardly' is always followed by 'when', not 'than'. Correct: '...when the banking stocks surged'.",
+                topicTag = "SBI PO 2026 · Error Detection"
+            ),
+            McqQuestion(
+                id = "e26_2", subject = Subject.ENGLISH,
+                question = "Choose the word most SIMILAR in meaning to 'PRUDENT' as used in banking policy editorials. (IBPS PO 2026)",
+                options = listOf("Reckless", "Judicious", "Negligent", "Extravagant", "Hasty"),
+                correctIndex = 1,
+                explanation = "'Prudent' means wise, careful, and showing sound judgment — synonymous with 'Judicious'.",
+                topicTag = "IBPS PO 2026 · Editorial Vocab"
+            ),
+            McqQuestion(
+                id = "e26_3", subject = Subject.ENGLISH,
+                question = "Fill in the blank: 'Despite persistent global headwinds, India's banking sector has remained remarkably ______ due to strong capital buffers.' (SBI Clerk 2026)",
+                options = listOf("fragile", "resilient", "volatile", "stagnant", "obsolete"),
+                correctIndex = 1,
+                explanation = "'Resilient' fits the contrast with 'Despite persistent global headwinds' and 'strong capital buffers'.",
+                topicTag = "SBI Clerk 2026 · Fillers"
+            ),
+            McqQuestion(
+                id = "e26_4", subject = Subject.ENGLISH,
+                question = "Spot the error: 'Neither the branch manager nor the regional officers (A) / was informed about (B) / the sudden compliance audit (C) / scheduled for Monday. (D) / No error (E)' (IBPS Clerk 2026)",
+                options = listOf("Part (A)", "Part (B)", "Part (C)", "Part (D)", "No error (E)"),
+                correctIndex = 1,
+                explanation = "With 'neither...nor', the verb agrees with the nearer subject ('regional officers' = plural), so 'were informed' is required.",
+                topicTag = "IBPS Clerk 2026 · Subject-Verb"
+            ),
+            McqQuestion(
+                id = "e26_5", subject = Subject.ENGLISH,
+                question = "Choose the meaning of the idiom 'TO WEATHER THE STORM' frequently seen in financial editorials. (IBPS PO 2026)",
+                options = listOf("To predict heavy rainfall", "To survive a difficult period safely", "To trigger a market crash", "To postpone a financial audit", "To resign under pressure"),
+                correctIndex = 1,
+                explanation = "'To weather the storm' means to endure and come through a challenging crisis or downturn safely.",
+                topicTag = "IBPS PO 2026 · Idioms"
+            ),
+            McqQuestion(
+                id = "e26_6", subject = Subject.ENGLISH,
+                question = "Select the antonym of 'MITIGATE' in the context of credit risk management. (SBI PO 2026)",
+                options = listOf("Alleviate", "Assuage", "Exacerbate", "Diminish", "Soften"),
+                correctIndex = 2,
+                explanation = "'Mitigate' means to make less severe; its exact antonym is 'Exacerbate' (to make worse).",
+                topicTag = "SBI PO 2026 · Antonyms"
+            )
+        )
+    )
+
     fun dailyMcqsForDate(
         subject: Subject,
         date: LocalDate = LocalDate.now(),
         pastAnsweredIds: Set<String> = emptySet()
     ): List<McqQuestion> {
-        val pool = fullQuestionPool[subject].orEmpty()
+        val pool = (extra2026ExamBank[subject].orEmpty() + fullQuestionPool[subject].orEmpty())
         val unseen = pool.filterNot { pastAnsweredIds.contains(it.id) }
         val result = mutableListOf<McqQuestion>()
 
